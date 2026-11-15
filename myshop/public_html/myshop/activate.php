@@ -8,6 +8,7 @@
  */
 require_once '../lib-common.php';
 require_once $_CONF['path'] . 'plugins/myshop/activation.inc';
+require_once $_CONF['path'] . 'plugins/myshop/activation-test-tokens.inc';
 
 function MyShop_activation_respond($code, $payload)
 {
@@ -38,7 +39,20 @@ try {
     $tokenExists = function ($digest) use ($_TABLES) {
         $safe = DB_escapeString($digest);
         $id = DB_getItem($_TABLES['myshop_support_token'], 'token_id', "token_hash='{$safe}' AND revoked=0");
-        return $id !== '' && $id !== false && $id !== null;
+        if ($id !== '' && $id !== false && $id !== null) return true;
+        // Test tokens issued on the administration screen (admin/plugins/myshop/activation-test-tokens.php).
+        $testTable = MyShop_test_token_table();
+        $exists = DB_query("SHOW TABLES LIKE '" . DB_escapeString($testTable) . "'", 1);
+        if ($exists === false || DB_numRows($exists) === 0) return false;
+        $db = function ($sql) {
+            $result = DB_query($sql, 1);
+            if ($result === false || DB_error()) return false;
+            if (stripos(ltrim($sql), 'SELECT') !== 0) return true;
+            $rows = array();
+            while ($row = DB_fetchArray($result, false)) $rows[] = $row;
+            return $rows;
+        };
+        return MyShop_test_token_accept($db, function ($value) { return DB_escapeString($value); }, $testTable, $digest, time());
     };
     list($code, $payload) = MyShop_activation_handle($body, $tokenExists, $privateKey, gmdate('Y-m-d\TH:i:s\Z'));
     MyShop_activation_respond($code, $payload);
