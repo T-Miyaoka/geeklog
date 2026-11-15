@@ -13,6 +13,7 @@ Happa サイト（Geeklog 2.2.2）で使っている独自プラグインと、G
 | `happa-ga4-report/` | GA4 の記事別閲覧数・滞在時間の日次取得（CLI、タスクスケジューラーで毎日 06:00） | `<site>\happa-ga4-report\`（public_html の外） |
 | `happa-sitemap/` | `sitemap.xml` を公開中の記事から作り直す（CLI、記事取り込みが取り込み後と 1 日 1 回起動） | `<site>\happa-sitemap\`（public_html の外） |
 | `happa-xpost-sync/` | X の告知への返信の定期取り込み（CLI、タスクスケジューラーで毎時起動、約 8 時間ごとに取り込み） | `<site>\happa-xpost-sync\`（public_html の外） |
+| `myshop/` | MyShop のうち Ashwind Chronicle のアクティベーション（支援トークンの照合と署名した証明の発行） | `plugins/myshop/activation.inc`、`public_html/myshop/activate.php` |
 | `core/` | Geeklog 2.2.2 本体のファイルへの変更（`public_html/index.php` など） | サイトの同じ場所 |
 
 - サイトのルートは `C:\inetpub\wwwroot\geeklog\2_2_2`（開発 PC からは共有 `Y:\geeklog\2_2_2`）。
