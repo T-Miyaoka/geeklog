@@ -10,6 +10,9 @@ MyShop の本体のうち `plugins/myshop/functions.inc` は 2026-11-16 に取�
 | `plugins/myshop/activation.inc` | `plugins/myshop/activation.inc` |
 | `public_html/myshop/activate.php` | `public_html/myshop/activate.php` |
 | `plugins/myshop/functions.inc` | `plugins/myshop/functions.inc` |
+| `plugins/myshop/supporter-wall.inc` | `plugins/myshop/supporter-wall.inc` |
+| `public_html/myshop/messages.php` | `public_html/myshop/messages.php` |
+| `public_html/myshop/style-20261116-1.css` | `public_html/myshop/style-20261116-1.css`（2026-08-15 版の `style-20260815-4.css` に追記） |
 | `plugins/myshop/activation-test-tokens.inc` | `plugins/myshop/activation-test-tokens.inc` |
 | `public_html/admin/plugins/myshop/activation-test-tokens.php` | `public_html/admin/plugins/myshop/activation-test-tokens.php` |
 | `tools/new-activation-key.cs` | 配置しない（署名鍵を作る時だけ使う） |
@@ -46,3 +49,13 @@ MyShop の本体のうち `plugins/myshop/functions.inc` は 2026-11-16 に取�
 `php -n -d extension=openssl myshop/tests/activation.php`、
 `php -n -d extension=pdo_sqlite -d extension=mbstring -d extension=openssl myshop/tests/activation-test-tokens.php`（リポジトリのルートから）。`--fixture` を付けると、
 ゲームの試験（`SupportActivationServiceTests`）に使う公開鍵と証明を出力する。
+
+## 支援者からのメッセージ（2026-11-16 作り直し）
+
+承認済みのモック「支援者メッセージ 改善案」に合わせた。
+- プランごとに見た目と 1 段の件数を変える：スポンサー（灰風の守護者）1 件、プラス（金の羅針盤）2 件、スタンダード（灯火の支援）3 件、ライト（若葉の支援）4 件。
+  紋章・羅針盤・灯火・若葉の印、スポンサーとプラスには光が走る動き（`prefers-reduced-motion` では止める）。
+- ホームページの欄はプランごとに新しい順で 2・2・3・4 件だけ出し、「すべてのメッセージを見る（○件）」で `/myshop/messages.php` へ。
+- `messages.php`：`?tier=all|sponsor|plus|standard|light&page=N`、1 ページ 24 件、プランの高い順・同じプランは新しい順、プランのタブに件数。
+- テスト用の注文（`TEST-`）のコメントは管理者にだけ表示し、「テスト・管理者にだけ表示」の札を付ける（件数も同じ）。
+- 試験：`php -n -d extension=mbstring myshop/tests/supporter-wall.php`
