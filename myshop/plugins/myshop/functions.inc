@@ -24,6 +24,7 @@ if (stripos($_SERVER['PHP_SELF'], basename(__FILE__)) !== false) {
     die ('This file can not be used on its own.');
 }
 require_once dirname(__FILE__) . '/config.php';
+require_once dirname(__FILE__) . '/activation-test-tokens.inc';
 
 // Language file Include
 $myshopLanguages = array('ja' => 'japanese_utf-8', 'en' => 'english_utf-8');
@@ -155,6 +156,11 @@ function plugin_getadminoption_myshop() {
                 $_CONF['site_admin_url'] . '/plugins/myshop/menu.php',
                 ''
             ),
+            array(
+                $language === 'ja' ? 'アクティベーション用テストトークン' : 'Activation Test Tokens',
+                $_CONF['site_admin_url'] . '/plugins/myshop/activation-test-tokens.php',
+                ''
+            ),
         );
     }
 }
@@ -278,7 +284,9 @@ function MyShop_support_comment_save($token, $displayName, $commentText, $langua
     $commentText = MyShop_support_comment_input($commentText, 500, false);
     if ($displayName === false || $commentText === false) return false;
     $hash = DB_escapeString(hash('sha256', $token));
-    $q = DB_query("SELECT token_id FROM {$_TABLES['myshop_support_token']} WHERE token_hash='{$hash}' AND revoked=0 LIMIT 1");
+    // Test orders issued on the administration screen may post only while their test token is active.
+    $testCondition = MyShop_test_tokens_available() ? ' AND ' . MyShop_test_token_comment_condition(MyShop_test_token_table(), 't', time()) : ' AND NOT ' . MyShop_test_order_condition('t');
+    $q = DB_query("SELECT t.token_id FROM {$_TABLES['myshop_support_token']} t WHERE t.token_hash='{$hash}' AND t.revoked=0{$testCondition} LIMIT 1");
     if (DB_numRows($q) !== 1) return false;
     $row = DB_fetchArray($q);
     $tokenId = (int) $row['token_id'];
@@ -295,6 +303,20 @@ function MyShop_support_comment_save($token, $displayName, $commentText, $langua
     return true;
 }
 
+/** True when the activation test-token table exists (created by the administration screen). */
+function MyShop_test_tokens_available() {
+    static $available = null;
+    if ($available === null) {
+        $result = DB_query("SHOW TABLES LIKE '" . DB_escapeString(MyShop_test_token_table()) . "'", 1);
+        $available = $result !== false && DB_numRows($result) > 0;
+    }
+    return $available;
+}
+
+function MyShop_language() {
+    return isset($GLOBALS['MYSHOP_DISPLAY_LANGUAGE']) && $GLOBALS['MYSHOP_DISPLAY_LANGUAGE'] === 'ja' ? 'ja' : 'en';
+}
+
 function MyShop_supporter_messages_html() {
     global $_TABLES, $_CONF;
     $message = isset($_GET['myshop_comment']) ? COM_applyFilter($_GET['myshop_comment']) : '';
@@ -302,7 +324,10 @@ function MyShop_supporter_messages_html() {
     $html .= '<header class="myshop-support-wall__header"><img class="myshop-support-wall__icon" src="' . htmlspecialchars($_CONF['site_url'], ENT_QUOTES, 'UTF-8') . '/myshop/assets/supporter-message-sprout-icon-v1.png" alt="" width="104" height="104" loading="lazy" decoding="async" aria-hidden="true"><p class="myshop-support-wall__eyebrow">' . htmlspecialchars(MyShop_str('support_wall_eyebrow'), ENT_QUOTES, 'UTF-8') . '</p><h2 id="supporter-messages-title">' . htmlspecialchars(MyShop_str('support_wall_title'), ENT_QUOTES, 'UTF-8') . '</h2><p>' . htmlspecialchars(MyShop_str('support_wall_intro'), ENT_QUOTES, 'UTF-8') . '</p></header>';
     if ($message === 'saved') $html .= '<p class="myshop-support-notice myshop-support-notice--success" role="status">' . htmlspecialchars(MyShop_str('support_comment_saved'), ENT_QUOTES, 'UTF-8') . '</p>';
     if ($message === 'invalid') $html .= '<p class="myshop-support-notice myshop-support-notice--error" role="alert">' . htmlspecialchars(MyShop_str('support_comment_invalid'), ENT_QUOTES, 'UTF-8') . '</p>';
-    $q = DB_query("SELECT c.display_name,c.comment_text,c.created_at,t.tier FROM {$_TABLES['myshop_support_comment']} c INNER JOIN {$_TABLES['myshop_support_token']} t ON t.token_id=c.token_id WHERE c.status='visible' AND t.revoked=0 ORDER BY t.tier DESC,c.created_at DESC LIMIT 50");
+    // Messages from test tokens (administration screen) are shown only to MyShop administrators, marked as tests.
+    $showTests = function_exists('SEC_hasRights') && SEC_hasRights('myshop.admin');
+    $testFilter = $showTests ? '' : ' AND NOT ' . MyShop_test_order_condition('t');
+    $q = DB_query("SELECT c.display_name,c.comment_text,c.created_at,t.tier,t.orderid FROM {$_TABLES['myshop_support_comment']} c INNER JOIN {$_TABLES['myshop_support_token']} t ON t.token_id=c.token_id WHERE c.status='visible' AND t.revoked=0{$testFilter} ORDER BY t.tier DESC,c.created_at DESC LIMIT 50");
     if (DB_numRows($q) > 0) {
         $html .= '<div class="myshop-support-comments">';
         while ($row = DB_fetchArray($q)) {
@@ -311,6 +336,9 @@ function MyShop_supporter_messages_html() {
             $comment = nl2br(htmlspecialchars($row['comment_text'], ENT_QUOTES, 'UTF-8'));
             $date = htmlspecialchars(date('Y-m-d', strtotime($row['created_at'])), ENT_QUOTES, 'UTF-8');
             $label = htmlspecialchars(MyShop_support_tier_label($tier), ENT_QUOTES, 'UTF-8');
+            if (strpos((string) $row['orderid'], MYSHOP_TEST_ORDER_PREFIX) === 0) {
+                $label .= htmlspecialchars(MyShop_language() === 'ja' ? '（テスト・管理者にだけ表示）' : ' (test, shown to administrators only)', ENT_QUOTES, 'UTF-8');
+            }
             $html .= '<article class="myshop-support-comment myshop-support-comment--tier-' . $tier . '"><div class="myshop-support-comment__meta"><strong>' . $name . '</strong><span class="myshop-support-tier">' . $label . '</span><time datetime="' . $date . '">' . $date . '</time></div><p>' . $comment . '</p></article>';
         }
         $html .= '</div>';

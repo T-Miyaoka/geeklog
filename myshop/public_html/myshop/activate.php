@@ -8,7 +8,8 @@
  */
 require_once '../lib-common.php';
 require_once $_CONF['path'] . 'plugins/myshop/activation.inc';
-require_once $_CONF['path'] . 'plugins/myshop/activation-test-tokens.inc';
+// functions.inc (loaded by lib-common) already includes it; requiring it again by another spelling of the path would redeclare it.
+if (!function_exists('MyShop_test_token_table')) require_once $_CONF['path'] . 'plugins/myshop/activation-test-tokens.inc';
 
 function MyShop_activation_respond($code, $payload)
 {
@@ -38,7 +39,8 @@ try {
     $privateKey = is_readable($keyPath) ? (string) file_get_contents($keyPath) : '';
     $tokenExists = function ($digest) use ($_TABLES) {
         $safe = DB_escapeString($digest);
-        $id = DB_getItem($_TABLES['myshop_support_token'], 'token_id', "token_hash='{$safe}' AND revoked=0");
+        // Test orders (registered for supporter messages) are judged by the test-token table below, with its expiry.
+        $id = DB_getItem($_TABLES['myshop_support_token'], 'token_id', "token_hash='{$safe}' AND revoked=0 AND NOT " . MyShop_test_order_condition());
         if ($id !== '' && $id !== false && $id !== null) return true;
         // Test tokens issued on the administration screen (admin/plugins/myshop/activation-test-tokens.php).
         $testTable = MyShop_test_token_table();

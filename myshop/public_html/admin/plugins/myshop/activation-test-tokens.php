@@ -5,7 +5,8 @@
  * 払い出したトークンはこの画面に一度だけ表示する（保存するのは SHA-256 だけ）。
  */
 require_once '../../../lib-common.php';
-require_once $_CONF['path'] . 'plugins/myshop/activation-test-tokens.inc';
+// functions.inc (loaded by lib-common) already includes it; requiring it again by another spelling of the path would redeclare it.
+if (!function_exists('MyShop_test_token_table')) require_once $_CONF['path'] . 'plugins/myshop/activation-test-tokens.inc';
 
 if (empty($_USER['uid']) || (int) $_USER['uid'] < 2 || !SEC_hasRights('myshop.admin')) {
     COM_accessLog('Access denied to MyShop activation test tokens for uid ' . (int) ($_USER['uid'] ?? 0));
@@ -37,8 +38,17 @@ $message = '';
 $error = '';
 $issuedToken = '';
 $issuedLabel = '';
+$issuedTier = 0;
 $tableReady = $db(MyShop_test_token_create_sql($table)) !== false;
+if ($tableReady) {
+    $columns = $db("SHOW COLUMNS FROM {$table}");
+    foreach (MyShop_test_token_upgrade_sql($table, is_array($columns) ? array_column($columns, 'Field') : array()) as $alter) {
+        if ($db($alter) === false) $tableReady = false;
+    }
+}
 if (!$tableReady) $error = 'テスト用トークンの表を作れませんでした（エラーログを確認してください）。';
+$supportTable = $_TABLES['myshop_support_token'];
+$tierLabels = array(1 => 'ライト', 2 => 'スタンダード', 3 => 'プラス', 4 => 'スポンサー');
 
 if ($tableReady && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     try {
@@ -47,13 +57,16 @@ if ($tableReady && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         if ($action === 'issue') {
             $days = filter_var($_POST['days'] ?? '', FILTER_VALIDATE_INT);
             $issuedLabel = MyShop_test_token_validate($_POST['label'] ?? '', $days === false ? 0 : $days);
-            $issuedToken = MyShop_test_token_issue($db, $escape, $table, $issuedLabel, $days, (int) $_USER['uid'], time());
-            COM_errorLog('MyShop activation test token issued by uid ' . (int) $_USER['uid'] . ' (' . $issuedLabel . ', ' . $days . ' days)');
+            $commentTier = !empty($_POST['allow_comment']) ? filter_var($_POST['comment_tier'] ?? '', FILTER_VALIDATE_INT) : 0;
+            if ($commentTier === false || ($commentTier !== 0 && !isset($tierLabels[$commentTier]))) throw new InvalidArgumentException('応援コメントのプランを選んでください。');
+            $issuedToken = MyShop_test_token_issue($db, $escape, $table, $issuedLabel, $days, (int) $_USER['uid'], time(), $commentTier, $supportTable);
+            $issuedTier = $commentTier;
+            COM_errorLog('MyShop activation test token issued by uid ' . (int) $_USER['uid'] . ' (' . $issuedLabel . ', ' . $days . ' days, comment tier ' . $commentTier . ')');
         } elseif ($action === 'revoke') {
             $id = filter_var($_POST['id'] ?? '', FILTER_VALIDATE_INT);
-            if ($id === false || $id < 1 || !MyShop_test_token_revoke($db, $table, $id)) throw new RuntimeException('失効できませんでした。');
+            if ($id === false || $id < 1 || !MyShop_test_token_revoke($db, $table, $id, $supportTable)) throw new RuntimeException('失効できませんでした。');
             COM_errorLog('MyShop activation test token ' . $id . ' revoked by uid ' . (int) $_USER['uid']);
-            $message = 'テスト用トークンを失効させました。すでに有効化した PC は有効のままです。';
+            $message = 'テスト用トークンを失効させました。以後の有効化と応援コメントの投稿には使えず、投稿済みのコメントも表示されなくなります。すでに有効化した PC は有効のままです。';
         } else {
             throw new RuntimeException('不明な操作です。');
         }
@@ -86,18 +99,23 @@ $content = '<style>
 </style><div class="mstt">';
 $content .= '<h2>アクティベーション用テストトークン</h2>';
 $content .= '<p class="note">Ashwind Chronicle の 364 日目のアクティベーションを確かめるためのトークンを払い出します。形は PayPal 支援で発行される支援トークンと同じで、ゲームでそのまま使えます。'
-    . '注文ではないため、支援メッセージの投稿には使えません。有効期限を過ぎるか失効させると、それ以降の有効化には使えません（すでに有効化した PC は有効のままです）。</p>';
+    . '「応援コメントの投稿も許可する」を選ぶと、ホームページの応援コメント欄にも投稿できます。テスト用トークンで投稿したコメントは MyShop の管理者にだけ「テスト」と付けて表示され、一般の訪問者には表示されません。'
+    . '有効期限を過ぎるか失効させると、それ以降の有効化と投稿には使えません（すでに有効化した PC は有効のままです。失効させると投稿済みのコメントも表示されなくなります）。</p>';
 if ($error !== '') $content .= '<div class="box ng">' . myshop_tt_h($error) . '</div>';
 if ($message !== '') $content .= '<div class="box ok">' . myshop_tt_h($message) . '</div>';
 if ($issuedToken !== '') {
-    $content .= '<div class="box ok"><p>テスト用トークンを払い出しました（' . myshop_tt_h($issuedLabel) . '）。このトークンは今回だけ表示されます。コピーして安全な場所に保存してください。</p>'
+    $content .= '<div class="box ok"><p>テスト用トークンを払い出しました（' . myshop_tt_h($issuedLabel) . ($issuedTier > 0 ? '、応援コメント可・' . myshop_tt_h($tierLabels[$issuedTier]) : '') . '）。このトークンは今回だけ表示されます。コピーして安全な場所に保存してください。</p>'
         . '<p><span class="token" id="mstt-token">' . myshop_tt_h($issuedToken) . '</span> '
         . '<button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById(\'mstt-token\').textContent).then(function(){this.textContent=\'コピーしました\'}.bind(this))">コピー</button></p></div>';
 }
 $content .= '<h3>払い出す</h3><form method="post" action="' . $self . '" class="box">' . $hidden
     . '<input type="hidden" name="action" value="issue">'
     . '<label>用途（ラベル） <input type="text" name="label" maxlength="' . MYSHOP_TEST_TOKEN_LABEL_MAX . '" required placeholder="例：console での有効化の確認"></label>'
-    . '<label>有効日数 <input type="number" name="days" min="1" max="' . MYSHOP_TEST_TOKEN_MAX_DAYS . '" value="30" required> 日</label>'
+    . '<label>有効日数 <input type="number" name="days" min="1" max="' . MYSHOP_TEST_TOKEN_MAX_DAYS . '" value="30" required> 日</label><br>'
+    . '<label><input type="checkbox" name="allow_comment" value="1"> 応援コメントの投稿も許可する（管理者にだけ表示）</label>'
+    . '<label>表示の装飾のプラン <select name="comment_tier">' . implode('', array_map(function ($tier) use ($tierLabels) {
+        return '<option value="' . $tier . '"' . ($tier === 2 ? ' selected' : '') . '>' . myshop_tt_h($tierLabels[$tier]) . '</option>';
+    }, array_keys($tierLabels))) . '</select></label><br>'
     . '<button type="submit">テスト用トークンを払い出す</button></form>';
 
 $rows = $tableReady ? MyShop_test_token_list($db, $table) : array();
@@ -105,7 +123,7 @@ $content .= '<h3>払い出したトークン（新しい順、最大 50 件）</
 if (count($rows) === 0) {
     $content .= '<p class="note">まだありません。</p>';
 } else {
-    $content .= '<table><tr><th>No.</th><th>用途</th><th>払い出し</th><th>有効期限</th><th>最後の有効化</th><th>状態</th><th></th></tr>';
+    $content .= '<table><tr><th>No.</th><th>用途</th><th>払い出し</th><th>有効期限</th><th>最後の有効化</th><th>応援コメント</th><th>状態</th><th></th></tr>';
     $labels = array('active' => '有効', 'expired' => '期限切れ', 'revoked' => '失効');
     foreach ($rows as $row) {
         $state = MyShop_test_token_state($row, $now);
@@ -113,6 +131,7 @@ if (count($rows) === 0) {
             . '<td>' . myshop_tt_h(myshop_tt_time($row['issued_at'])) . '<br><small>uid ' . (int) $row['issued_by'] . '</small></td>'
             . '<td>' . myshop_tt_h(myshop_tt_time($row['expires_at'])) . '</td>'
             . '<td>' . myshop_tt_h(myshop_tt_time($row['last_used_at'])) . '</td>'
+            . '<td>' . ((int) $row['comment_tier'] > 0 ? '可（' . myshop_tt_h($tierLabels[(int) $row['comment_tier']] ?? '') . '）' : '—') . '</td>'
             . '<td class="state-' . $state . '">' . $labels[$state] . '</td><td>';
         if ($state === 'active') {
             $content .= '<form method="post" action="' . $self . '" onsubmit="return confirm(\'このテスト用トークンを失効させますか？\')">' . $hidden

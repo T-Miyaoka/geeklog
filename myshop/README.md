@@ -2,12 +2,14 @@
 
 MyShop プラグイン（`https://www.happa.bz/myshop/`、PayPal での支援と支援トークンの発行）のうち、
 ゲームのアクティベーション（2026-11-16 追加）の部分だけをこのディレクトリで管理する。
-MyShop の本体（`functions.inc`、`index.php` など）はまだ取り込んでいない。
+MyShop の本体のうち `plugins/myshop/functions.inc` は 2026-11-16 に取り込んだ（テスト用トークンの応援コメントのため）。
+`index.php`、`config.php`、言語・テンプレートなどはまだ取り込んでいない。
 
 | ファイル | サーバー上の配置先 |
 |---|---|
 | `plugins/myshop/activation.inc` | `plugins/myshop/activation.inc` |
 | `public_html/myshop/activate.php` | `public_html/myshop/activate.php` |
+| `plugins/myshop/functions.inc` | `plugins/myshop/functions.inc` |
 | `plugins/myshop/activation-test-tokens.inc` | `plugins/myshop/activation-test-tokens.inc` |
 | `public_html/admin/plugins/myshop/activation-test-tokens.php` | `public_html/admin/plugins/myshop/activation-test-tokens.php` |
 | `tools/new-activation-key.cs` | 配置しない（署名鍵を作る時だけ使う） |
@@ -26,7 +28,12 @@ MyShop の本体（`functions.inc`、`index.php` など）はまだ取り込ん�
 - テスト用トークン（2026-11-16 追加）：管理画面 `https://www.happa.bz/admin/plugins/myshop/activation-test-tokens.php`（MyShop の管理権限 `myshop.admin`）で、
   用途と有効日数（1〜365 日、既定 30 日）を入れて払い出す。形は支援トークンと同じで、ゲームでそのまま使える。
   払い出したトークンは一度だけ表示し、保存するのは SHA-256 だけ。表は `<prefix>myshop_activation_test_token`
-  （画面を初めて開いた時に作る）。注文の表（`myshop_support_token`）とは別なので、支援メッセージの投稿には使えない。
+  （画面を初めて開いた時に作る。列が足りなければ追加する）。
+  「応援コメントの投稿も許可する」を選ぶと、表示の装飾のプラン（ライト〜スポンサー）を付けて、支援トークンの表
+  （`myshop_support_token`）にも注文番号 `TEST-…`・商品 `test` で登録し、ホームページの応援コメント欄から投稿できる。
+  テスト用の注文のコメントは MyShop の管理者（`myshop.admin`）にだけ「テスト・管理者にだけ表示」と付けて表示し、一般の訪問者には出さない
+  （`functions.inc` の `MyShop_supporter_messages_html`）。投稿できるのはテスト用トークンが有効な間だけ（`MyShop_support_comment_save`）。
+  失効させると注文も失効し、コメントは表示されなくなる。有効化の照合では `TEST-` の注文を支援トークンとして扱わず、テスト用トークンの表（期限つき）で判定する。
   一覧で失効でき、期限切れ・失効したトークンは以後の有効化に使えない（有効化済みの PC は有効のまま）。
   `activate.php` は支援トークンの表、次にテスト用トークンの表の順に照合する。
 - 秘密鍵：`<site>\data\myshop\activation-signing-key.pem`（public_html の外。リポジトリに入れない）。
