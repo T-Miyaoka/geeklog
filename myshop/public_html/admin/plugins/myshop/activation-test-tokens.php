@@ -26,8 +26,12 @@ function myshop_tt_time($utc)
 $table = MyShop_test_token_table();
 $db = function ($sql) {
     $result = DB_query($sql, 1);
-    if ($result === false || DB_error()) return false;
-    if (stripos(ltrim($sql), 'SELECT') !== 0) return true;
+    if ($result === false || DB_error()) {
+        COM_errorLog('MyShop activation test tokens: SQL failed: ' . substr(strtok($sql, "\n"), 0, 120) . ' / ' . DB_error());
+        return false;
+    }
+    // SHOW (columns of the table) also returns rows; treating it as a write made every later visit re-add the columns and fail.
+    if (!preg_match('/^\s*(SELECT|SHOW)\b/i', $sql)) return true;
     $rows = array();
     while ($row = DB_fetchArray($result, false)) $rows[] = $row;
     return $rows;
@@ -42,7 +46,8 @@ $issuedTier = 0;
 $tableReady = $db(MyShop_test_token_create_sql($table)) !== false;
 if ($tableReady) {
     $columns = $db("SHOW COLUMNS FROM {$table}");
-    foreach (MyShop_test_token_upgrade_sql($table, is_array($columns) ? array_column($columns, 'Field') : array()) as $alter) {
+    if (!is_array($columns)) $tableReady = false;
+    foreach ($tableReady ? MyShop_test_token_upgrade_sql($table, array_column($columns, 'Field')) : array() as $alter) {
         if ($db($alter) === false) $tableReady = false;
     }
 }
