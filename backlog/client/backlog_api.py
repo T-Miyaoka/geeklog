@@ -4,7 +4,7 @@
   python backlog_api.py get TICKET_ID
   python backlog_api.py submit REQUEST.json [--wait]        # private-inbox request (kind "ticket" or "status")
   python backlog_api.py status TICKET_ID STATUS EVENT_ID COMMENT [--wait]
-  python backlog_api.py attach TICKET_ID FILE [--wait]  # existing ticket, one attachment
+  python backlog_api.py attach TICKET_ID FILE [--wait]  # append one file; existing files are retained
   python backlog_api.py result QUEUED_NAME [--wait]
 
 The token is read from --token-path or BACKLOG_API_TOKEN_PATH (never pass the token itself on the

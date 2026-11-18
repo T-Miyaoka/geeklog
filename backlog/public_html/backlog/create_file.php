@@ -47,10 +47,17 @@ if (!BACKLOG_isValidTicketId($id)) {
     exit;
 }
 
-$id = DB_escapeString($id);
-
-$fdata = DB_getItem($_TABLES['backlog_ticket'], 'filedata', "ticketid='{$id}'");
-$fname = DB_getItem($_TABLES['backlog_ticket'], 'filename', "ticketid='{$id}'");
+$attachmentId = $_GET['attachment'] ?? '';
+if (!is_string($attachmentId)) { http_response_code(400); exit; }
+try {
+    $attachment = BACKLOG_findAttachment($id, $attachmentId);
+} catch (InvalidArgumentException $error) {
+    http_response_code(400);
+    exit;
+}
+if ($attachment === null) { http_response_code(404); exit; }
+$fdata = $attachment['filedata'];
+$fname = $attachment['filename'];
 
 $info = new SplFileInfo($fname);
 $name = str_replace(array("\r", "\n", '"'), '', $info->getFileName());

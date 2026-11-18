@@ -202,6 +202,7 @@ switch ($mode) {
         'comment_list' => $message,
         'category_label' => BACKLOG_categoryLabel($ticket['category']),
         'ticket_body' => BACKLOG_renderTicketText($ticket['text']),
+        'attachment_list' => BACKLOG_renderAttachmentLinks($ticket['ticket_id']),
         ));
 
     $content = "";
@@ -246,6 +247,7 @@ switch ($mode) {
         'opt_fname'   => $ticket['opt_fname'],
         'opt_fdelete' => $ticket['opt_fdelete'],
         'opt_fupload' => $ticket['opt_fupload'],
+        'additional_attachments' => BACKLOG_renderAttachmentLinks($ticket['ticket_id'], false),
         ));
 
     $content = "";

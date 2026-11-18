@@ -139,9 +139,11 @@ function plugin_upgrade_backlog() {
 function plugin_autouninstall_backlog() {
     global $_BACKLOG_CONF;
 
+    BACKLOG_attachmentTable();
+
     $out = array (
         /* give the name of the tables, without $_TABLES[] */
-        'tables'     => array('backlog_ticket', 'backlog_comment'),
+        'tables'     => array('backlog_ticket', 'backlog_comment', 'backlog_ticket_attachments'),
 		/* give the full name of the group, as in the db */
         'groups'     => array($_BACKLOG_CONF['pi_admin']),
 		/* give the full name of the feature, as in the db */
@@ -679,6 +681,10 @@ function BACKLOG_execute($type, $lang) {
         }
         $sql = "delete FROM {$_TABLES['backlog_ticket']} WHERE ticketid = '{$id}'";
         DB_query($sql);
+        if (BACKLOG_attachmentSchemaExists()) {
+            $attachments = BACKLOG_attachmentTable();
+            DB_query("DELETE FROM {$attachments} WHERE ticket_id = '{$id}'");
+        }
         return BACKLOG_str('blockmsg_remove');
       break;
 

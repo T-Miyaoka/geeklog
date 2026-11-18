@@ -1,8 +1,7 @@
 <!-- editor_comment.thtml { -->
 <dl class="backlog-editor">
   <dt><label>{ticket_file}</label></dt>
-  <dd style="display:{opt_fdelete}"><a href="{site_url}/backlog/create_file.php?id={ticket_id}" target="_blank">{opt_fname}</a></dd>
-  </dd>
+  <dd>{attachment_list}</dd>
 </dl>
 <dl class="backlog-editor">
   <dt><label>{comment_history}</label></dt>

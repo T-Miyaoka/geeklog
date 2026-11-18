@@ -118,12 +118,8 @@ try {
         $row = DB_fetchArray(DB_query($select . "WHERE t.ticketid = '" . $escape($id) . "'"));
         if (!$row) { BACKLOG_apiRespond(404, array('error' => 'The ticket does not exist.')); }
         $ticket = BACKLOG_apiTicket($row, true);
-        $attachment = DB_fetchArray(DB_query("SELECT filename, LEFT(filedata, 128) AS attachment_reference FROM {$tickets} WHERE ticketid = '" . $escape($id) . "'"));
-        $ticket['attachment'] = !empty($attachment['filename']) ? array('filename' => $attachment['filename'],
-            'url' => 'https://www.happa.bz/backlog/create_file.php?id=' . $id) : null;
-        if ($ticket['attachment'] !== null && strpos($attachment['attachment_reference'], 'backlog-file:v1:') === 0) {
-            $ticket['attachment'] += BACKLOG_attachmentReference($attachment['attachment_reference']);
-        }
+        $ticket['attachments'] = BACKLOG_ticketAttachments($id);
+        $ticket['attachment'] = $ticket['attachments'][0] ?? null;
         $ticket['comment_list'] = array();
         $result = DB_query("SELECT c.commentid, c.text, c.regdate, u.username FROM {$comments} c LEFT JOIN {$users} u ON u.uid = c.register"
             . " WHERE c.ticketid = '" . $escape($id) . "' ORDER BY c.regdate, c.commentid");

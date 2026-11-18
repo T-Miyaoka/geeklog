@@ -84,35 +84,45 @@ function backlogApplyAttachmentRequest($request)
     $configuration = config::get_instance()->get_config('backlog');
     $bytes = base64_decode($request['content_base64'], true);
     BACKLOG_attachmentMime($request['filename'], $bytes, min(BACKLOG_ATTACHMENT_MAX_BYTES, (int) ($configuration['maxfilesize'] * 1024 * 1024)));
+    $ticketId = $existing['ticketid'];
     $reference = 'backlog-file:v1:' . $request['sha256'] . ':' . strlen($bytes);
-    $matches = $existing['filename'] === $request['filename'] &&
+    $attachmentId = hash('sha256', $ticketId . "\0" . $request['filename'] . "\0" . $request['sha256']);
+    $matchesLegacy = $existing['filename'] === $request['filename'] &&
         ($existing['filedata'] === $reference || $existing['filedata'] === BACKLOG_unpack($bytes));
-    if (!$matches && ($existing['filename'] !== '' || $existing['filedata'] !== '')) {
-        throw new RuntimeException('The ticket already has a different attachment.');
-    }
-    if (!$matches) {
+    $matches = $matchesLegacy;
+    if (!$matchesLegacy) {
+        BACKLOG_ensureAttachmentSchema();
+        $table = BACKLOG_attachmentTable();
+        $row = DB_fetchArray(DB_query("SELECT * FROM {$table} WHERE attachment_id = '{$attachmentId}'"));
+        $matches = (bool) $row;
         $reference = BACKLOG_storeAttachment($bytes);
         $name = DB_escapeString($request['filename']);
-        $escaped = DB_escapeString($reference);
-        // A concurrent browser upload must never be overwritten.
-        DB_query("UPDATE {$table} SET filename = '{$name}', filedata = '{$escaped}' WHERE ticketid = '{$id}' AND filename = '' AND filedata = ''");
+        $id = DB_escapeString($ticketId);
+        $createdAt = (int) floor(microtime(true) * 1000);
+        // The unique identity makes concurrent retries idempotent; the SELECT holds the parent read lock.
+        DB_query("INSERT INTO {$table} (attachment_id, ticket_id, filename, reference, created_at)
+            SELECT '{$attachmentId}', ticketid, '{$name}', '{$reference}', {$createdAt}
+            FROM {$_TABLES['backlog_ticket']} WHERE ticketid = '{$id}'
+            ON DUPLICATE KEY UPDATE attachment_id = attachment_id");
+        $saved = DB_fetchArray(DB_query("SELECT * FROM {$table} WHERE attachment_id = '{$attachmentId}' AND ticket_id = '{$id}'"));
+        if (!$saved || $saved['filename'] !== $request['filename'] || $saved['reference'] !== $reference) {
+            throw new RuntimeException('Attachment read-back verification failed.');
+        }
     }
-    $saved = DB_fetchArray(DB_query("SELECT filename, filedata, text FROM {$table} WHERE ticketid = '{$id}'"));
-    if (!$saved || $saved['filename'] !== $request['filename'] ||
-        ($saved['filedata'] !== $reference && $saved['filedata'] !== BACKLOG_unpack($bytes))) {
-        throw new RuntimeException('Attachment read-back verification failed.');
-    }
-    if ($saved['filedata'] === $reference && BACKLOG_readAttachment($reference) !== $bytes) {
+    if ((!$matchesLegacy || $existing['filedata'] === $reference) && BACKLOG_readAttachment($reference) !== $bytes) {
         throw new RuntimeException('Attachment file read-back verification failed.');
     }
-    return array('status' => 'completed', 'kind' => 'attachment', 'ticket_id' => $request['ticket_id'],
-        'ticket_url' => 'https://www.happa.bz/admin/plugins/backlog/index.php?mode=comment&id=' . $request['ticket_id'],
-        'attachment' => array('filename' => $request['filename'], 'bytes' => strlen($bytes), 'sha256' => $request['sha256'],
-            'url' => 'https://www.happa.bz/backlog/create_file.php?id=' . $request['ticket_id']),
-        'ticket_text_sha256' => hash('sha256', $saved['text']), 'already_attached' => $matches,
+    $id = DB_escapeString($ticketId);
+    $savedTicket = DB_fetchArray(DB_query("SELECT text FROM {$_TABLES['backlog_ticket']} WHERE ticketid = '{$id}'"));
+    if (!$savedTicket) { throw new RuntimeException('Attachment target was deleted during registration.'); }
+    return array('status' => 'completed', 'kind' => 'attachment', 'ticket_id' => $ticketId,
+        'ticket_url' => 'https://www.happa.bz/admin/plugins/backlog/index.php?mode=comment&id=' . $ticketId,
+        'attachment' => array('id' => $matchesLegacy ? 'legacy' : $attachmentId,
+            'filename' => $request['filename'], 'bytes' => strlen($bytes), 'sha256' => $request['sha256'],
+            'url' => BACKLOG_attachmentUrl($ticketId, $matchesLegacy ? '' : $attachmentId)),
+        'ticket_text_sha256' => hash('sha256', $savedTicket['text']), 'already_attached' => $matches,
         'verified_at' => date(DATE_ATOM), 'authenticated' => true, 'backlog_admin' => true);
 }
-
 /**
  * Status-only change for any existing ticket (including tickets created on the admin screen).
  * Title, description, classification, dates and holder are never touched; the reason is kept as a comment.
