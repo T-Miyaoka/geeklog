@@ -160,6 +160,7 @@ function plugin_autouninstall_backlog() {
 // +---------------------------------------------------------------------------+
 
 require_once __DIR__ . '/categories.inc';
+require_once __DIR__ . '/attachments.inc';
 
 function BACKLOG_str($str) {
     global $LANG_BACKLOG, $_CONF;
@@ -492,16 +493,11 @@ function BACKLOG_getLimitEndCount($uid) {
 }
 
 function BACKLOG_unpack($fdata) {
-  $tmp = unpack("c*", $fdata);
-  $ret = '';
-  foreach($tmp as $val) {
-    if($ret == '') { 
-      $ret = $val;
-    }
-    else {
-      $ret .= ','.$val;
-    }
+  $parts = array();
+  for ($offset = 0; $offset < strlen($fdata); $offset += 8192) {
+    $parts[] = implode(',', unpack('c*', substr($fdata, $offset, 8192)));
   }
+  $ret = implode(',', $parts);
   return $ret;
 }
 
@@ -534,73 +530,19 @@ function BACKLOG_getFile() {
     $fsize = filesize($_FILES["upfile"]["tmp_name"]);
     $fname = basename(str_replace(array("\r", "\n"), '', $_FILES["upfile"]["name"]));
 
-    $allowedExtensions = array(
-        'txt', 'csv', 'pdf',
-        'png', 'jpg', 'jpeg', 'gif', 'webp',
-        'docx', 'xlsx', 'pptx',
-    );
-    $allowedMimeTypes = array(
-        'txt'  => array('text/plain'),
-        'csv'  => array('text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'),
-        'pdf'  => array('application/pdf'),
-        'png'  => array('image/png'),
-        'jpg'  => array('image/jpeg'),
-        'jpeg' => array('image/jpeg'),
-        'gif'  => array('image/gif'),
-        'webp' => array('image/webp'),
-        'docx' => array('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip'),
-        'xlsx' => array('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'),
-        'pptx' => array('application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'),
-    );
-    $extension = strtolower(pathinfo($fname, PATHINFO_EXTENSION));
-
-    if ($fname === '' || strlen($fname) > 255) {
-        return array(
-            'val' => 1,
-            'msg' => BACKLOG_str('blockmsg_sizeover'),
-            'data' => array('fname' => '', 'fdata' => '')
-        );
+    $maximum = (int) ($_BACKLOG_CONF['maxfilesize'] * 1024 * 1024);
+    if ($fsize === false || $fsize > $maximum || $fname === '' || strlen($fname) > 255) {
+        return array('val' => 1, 'msg' => BACKLOG_str('blockmsg_sizeover'),
+            'data' => array('fname' => '', 'fdata' => ''));
     }
-
-    if (!in_array($extension, $allowedExtensions, true)) {
-        return array(
-            'val' => 1,
-            'msg' => BACKLOG_str('blockmsg_filetype'),
-            'data' => array('fname' => '', 'fdata' => '')
-        );
+    $fdata = file_get_contents($_FILES['upfile']['tmp_name']);
+    try {
+        BACKLOG_attachmentMime($fname, $fdata, $maximum);
+    } catch (RuntimeException $error) {
+        COM_errorLog('Backlog upload rejected: ' . $error->getMessage());
+        return array('val' => 1, 'msg' => BACKLOG_str('blockmsg_filetype'),
+            'data' => array('fname' => '', 'fdata' => ''));
     }
-
-    if (!class_exists('finfo')) {
-        COM_errorLog('Backlog upload rejected: the PHP fileinfo extension is unavailable.');
-        return array(
-            'val' => 1,
-            'msg' => BACKLOG_str('blockmsg_filetype'),
-            'data' => array('fname' => '', 'fdata' => '')
-        );
-    }
-
-    $fileInfo = new finfo(FILEINFO_MIME_TYPE);
-    $mimeType = $fileInfo->file($_FILES['upfile']['tmp_name']);
-    if ($mimeType === false || !in_array($mimeType, $allowedMimeTypes[$extension], true)) {
-        COM_errorLog('Backlog upload rejected: file extension and MIME type do not match.');
-        return array(
-            'val' => 1,
-            'msg' => BACKLOG_str('blockmsg_filetype'),
-            'data' => array('fname' => '', 'fdata' => '')
-        );
-    }
-
-    if($_BACKLOG_CONF['maxfilesize'] * 1024 * 1024 < $fsize)
-    {
-        return array(
-            'val' => 1, 
-            'msg' => BACKLOG_str('blockmsg_sizeover'), 
-            'data' => array('fname' => "", 'fdata' => ""));
-    }
-
-    $fp = fopen($_FILES['upfile']['tmp_name'], "rb");
-    $fdata = fread($fp, $fsize);
-    fclose($fp);
     $fdata = BACKLOG_unpack($fdata);
 
     return array(

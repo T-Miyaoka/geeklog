@@ -4,12 +4,13 @@
   python backlog_api.py get TICKET_ID
   python backlog_api.py submit REQUEST.json [--wait]        # private-inbox request (kind "ticket" or "status")
   python backlog_api.py status TICKET_ID STATUS EVENT_ID COMMENT [--wait]
+  python backlog_api.py attach TICKET_ID FILE [--wait]  # existing ticket, one attachment
   python backlog_api.py result QUEUED_NAME [--wait]
 
 The token is read from --token-path or BACKLOG_API_TOKEN_PATH (never pass the token itself on the
 command line). Output is JSON on stdout.
 """
-import argparse, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, base64, hashlib, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 
 BASE = 'https://www.happa.bz/admin/plugins/backlog/api.php'
 
@@ -52,6 +53,7 @@ def main():
     p = sub.add_parser('status'); p.add_argument('id'); p.add_argument('status', type=int); p.add_argument('event_id'); p.add_argument('comment')
     p.add_argument('--wait', action='store_true')
     p = sub.add_parser('result'); p.add_argument('name'); p.add_argument('--wait', action='store_true')
+    p = sub.add_parser('attach'); p.add_argument('id'); p.add_argument('file'); p.add_argument('--wait', action='store_true')
     args = parser.parse_args()
     if not args.token_path:
         sys.exit('Pass --token-path or set BACKLOG_API_TOKEN_PATH.')
@@ -75,10 +77,18 @@ def main():
             payload['count'] = len(payload['tickets'])
     elif args.command == 'get':
         code, payload = call(token, 'GET', {'action': 'get', 'id': args.id})
-    elif args.command in ('submit', 'status'):
+    elif args.command in ('submit', 'status', 'attach'):
         if args.command == 'submit':
             with open(args.file, encoding='utf-8-sig') as handle:
                 body = handle.read()
+        elif args.command == 'attach':
+            with open(args.file, 'rb') as handle:
+                content = handle.read(10 * 1024 * 1024 + 1)
+            if not content or len(content) > 10 * 1024 * 1024:
+                sys.exit('Attachment must be nonempty and no larger than 10 MiB.')
+            body = json.dumps({'schema_version': 1, 'kind': 'attachment', 'ticket_id': args.id,
+                               'filename': os.path.basename(args.file), 'sha256': hashlib.sha256(content).hexdigest(),
+                               'content_base64': base64.b64encode(content).decode('ascii')}, ensure_ascii=False)
         else:
             body = json.dumps({'schema_version': 1, 'kind': 'status', 'ticket_id': args.id, 'status': args.status,
                                'event_id': args.event_id, 'comment': args.comment}, ensure_ascii=False)

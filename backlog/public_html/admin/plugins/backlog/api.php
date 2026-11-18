@@ -4,7 +4,7 @@
  *
  *   GET  api.php?action=list[&category=improvement|other|all][&status=0,1][&q=..][&include_text=1][&limit=500][&offset=0]
  *   GET  api.php?action=get&id=<ticket id>              ticket with description and comments
- *   POST api.php?action=submit   body: private-inbox request (kind "ticket" or "status")
+ *   POST api.php?action=submit   body: private-inbox request (kind "ticket", "status" or "attachment")
  *   GET  api.php?action=result&name=<queued name>        importer result for a submitted request
  *
  * Authorization: Bearer <token>. The server keeps only the SHA-256 of each issued token (one line per machine) in
@@ -14,6 +14,7 @@
  */
 $siteRoot = dirname(__DIR__, 4);
 require_once $siteRoot . '/plugins/backlog/api.inc';
+require_once $siteRoot . '/plugins/backlog/attachments.inc';
 
 function BACKLOG_apiRespond($code, $payload)
 {
@@ -69,9 +70,12 @@ $queueRoot = $siteRoot . '/happa-article-inbox/backlog';
 try {
     if ($action === 'submit') {
         if ($method !== 'POST') { BACKLOG_apiRespond(405, array('error' => 'submit requires POST.')); }
-        $body = (string) file_get_contents('php://input', false, null, 0, BACKLOG_API_MAX_BODY + 1);
-        if (strlen($body) > BACKLOG_API_MAX_BODY) { BACKLOG_apiRespond(413, array('error' => 'The request exceeds 64 KiB.')); }
+        $body = (string) file_get_contents('php://input', false, null, 0, BACKLOG_ATTACHMENT_MAX_REQUEST + 1);
+        if (strlen($body) > BACKLOG_ATTACHMENT_MAX_REQUEST) { BACKLOG_apiRespond(413, array('error' => 'The request exceeds 14 MiB.')); }
         $request = json_decode($body, true);
+        if (($request['kind'] ?? '') !== 'attachment' && strlen($body) > BACKLOG_API_MAX_BODY) {
+            BACKLOG_apiRespond(413, array('error' => 'The request exceeds 64 KiB.'));
+        }
         define('HAPPA_BACKLOG_LIBRARY_ONLY', true);
         require_once $siteRoot . '/happa-article-inbox/run-backlog.php';
         try {
@@ -114,6 +118,12 @@ try {
         $row = DB_fetchArray(DB_query($select . "WHERE t.ticketid = '" . $escape($id) . "'"));
         if (!$row) { BACKLOG_apiRespond(404, array('error' => 'The ticket does not exist.')); }
         $ticket = BACKLOG_apiTicket($row, true);
+        $attachment = DB_fetchArray(DB_query("SELECT filename, LEFT(filedata, 128) AS attachment_reference FROM {$tickets} WHERE ticketid = '" . $escape($id) . "'"));
+        $ticket['attachment'] = !empty($attachment['filename']) ? array('filename' => $attachment['filename'],
+            'url' => 'https://www.happa.bz/backlog/create_file.php?id=' . $id) : null;
+        if ($ticket['attachment'] !== null && strpos($attachment['attachment_reference'], 'backlog-file:v1:') === 0) {
+            $ticket['attachment'] += BACKLOG_attachmentReference($attachment['attachment_reference']);
+        }
         $ticket['comment_list'] = array();
         $result = DB_query("SELECT c.commentid, c.text, c.regdate, u.username FROM {$comments} c LEFT JOIN {$users} u ON u.uid = c.register"
             . " WHERE c.ticketid = '" . $escape($id) . "' ORDER BY c.regdate, c.commentid");

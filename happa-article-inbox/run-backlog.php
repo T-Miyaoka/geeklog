@@ -6,17 +6,22 @@ if (PHP_SAPI !== 'cli' && !defined('HAPPA_BACKLOG_LIBRARY_ONLY')) {
     http_response_code(404);
     exit(1);
 }
+$attachmentLibrary = dirname(__DIR__) . '/plugins/backlog/attachments.inc';
+require_once is_file($attachmentLibrary) ? $attachmentLibrary : dirname(__DIR__) . '/backlog/plugins/backlog/attachments.inc';
 
 function backlogValidateRequest($request)
 {
     if (!is_array($request) || ($request['schema_version'] ?? null) !== 1) {
         throw new RuntimeException('Unsupported Backlog request schema.');
     }
+    if (($request['kind'] ?? '') === 'attachment') {
+        return backlogValidateAttachmentRequest($request);
+    }
     if (($request['kind'] ?? 'ticket') === 'status') {
         return backlogValidateStatusRequest($request);
     }
     if (isset($request['kind']) && $request['kind'] !== 'ticket') {
-        throw new RuntimeException('Backlog request kind must be ticket or status.');
+        throw new RuntimeException('Backlog request kind must be ticket, status or attachment.');
     }
     if (!is_string($request['source_id'] ?? null) || !preg_match('/^[a-f0-9-]{36}$/D', $request['source_id'])) {
         throw new RuntimeException('A source chat UUID is required.');
@@ -42,6 +47,70 @@ function backlogValidateRequest($request)
     $request['ticket_id'] = substr($hash, 0, 8) . '-' . substr($hash, 8, 4) . '-' . substr($hash, 12, 4) . '-' . substr($hash, 16, 4) . '-' . substr($hash, 20, 8);
     $request['marker'] = 'Codex作業ID: ' . $request['source_id'];
     return $request;
+}
+
+function backlogValidateAttachmentRequest($request)
+{
+    $keys = array('schema_version', 'kind', 'ticket_id', 'filename', 'content_base64', 'sha256');
+    if (array_diff(array_keys($request), $keys) || array_diff($keys, array_keys($request))) {
+        throw new RuntimeException('Attachment requests require only schema_version, kind, ticket_id, filename, content_base64 and sha256.');
+    }
+    if (!is_string($request['ticket_id']) || !preg_match('/\A[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-(?:[0-9A-F]{8}|[0-9A-F]{12})\z/i', $request['ticket_id']) ||
+        !is_string($request['sha256']) || !preg_match('/\A[0-9a-f]{64}\z/', $request['sha256'])) {
+        throw new RuntimeException('Invalid attachment ticket ID or SHA-256.');
+    }
+    // The existing Backlog filename column is varchar(50).
+    if (!is_string($request['filename']) || strlen($request['filename']) > 50 ||
+        !is_string($request['content_base64']) || strlen($request['content_base64']) > 4 * ceil(BACKLOG_ATTACHMENT_MAX_BYTES / 3)) {
+        throw new RuntimeException('Attachment filename or content exceeds the allowed limit.');
+    }
+    $bytes = base64_decode($request['content_base64'], true);
+    if ($bytes === false || !hash_equals($request['sha256'], hash('sha256', $bytes))) {
+        throw new RuntimeException('Attachment content or SHA-256 is invalid.');
+    }
+    BACKLOG_attachmentMime($request['filename'], $bytes, BACKLOG_ATTACHMENT_MAX_BYTES);
+    return $request;
+}
+
+function backlogApplyAttachmentRequest($request)
+{
+    global $_TABLES;
+    $id = DB_escapeString($request['ticket_id']);
+    $table = $_TABLES['backlog_ticket'];
+    $existing = DB_fetchArray(DB_query("SELECT * FROM {$table} WHERE ticketid = '{$id}'"));
+    if (!$existing || !BACKLOG_canModifyTicket($request['ticket_id'])) {
+        throw new RuntimeException('Attachment target is missing or cannot be modified.');
+    }
+    $configuration = config::get_instance()->get_config('backlog');
+    $bytes = base64_decode($request['content_base64'], true);
+    BACKLOG_attachmentMime($request['filename'], $bytes, min(BACKLOG_ATTACHMENT_MAX_BYTES, (int) ($configuration['maxfilesize'] * 1024 * 1024)));
+    $reference = 'backlog-file:v1:' . $request['sha256'] . ':' . strlen($bytes);
+    $matches = $existing['filename'] === $request['filename'] &&
+        ($existing['filedata'] === $reference || $existing['filedata'] === BACKLOG_unpack($bytes));
+    if (!$matches && ($existing['filename'] !== '' || $existing['filedata'] !== '')) {
+        throw new RuntimeException('The ticket already has a different attachment.');
+    }
+    if (!$matches) {
+        $reference = BACKLOG_storeAttachment($bytes);
+        $name = DB_escapeString($request['filename']);
+        $escaped = DB_escapeString($reference);
+        // A concurrent browser upload must never be overwritten.
+        DB_query("UPDATE {$table} SET filename = '{$name}', filedata = '{$escaped}' WHERE ticketid = '{$id}' AND filename = '' AND filedata = ''");
+    }
+    $saved = DB_fetchArray(DB_query("SELECT filename, filedata, text FROM {$table} WHERE ticketid = '{$id}'"));
+    if (!$saved || $saved['filename'] !== $request['filename'] ||
+        ($saved['filedata'] !== $reference && $saved['filedata'] !== BACKLOG_unpack($bytes))) {
+        throw new RuntimeException('Attachment read-back verification failed.');
+    }
+    if ($saved['filedata'] === $reference && BACKLOG_readAttachment($reference) !== $bytes) {
+        throw new RuntimeException('Attachment file read-back verification failed.');
+    }
+    return array('status' => 'completed', 'kind' => 'attachment', 'ticket_id' => $request['ticket_id'],
+        'ticket_url' => 'https://www.happa.bz/admin/plugins/backlog/index.php?mode=comment&id=' . $request['ticket_id'],
+        'attachment' => array('filename' => $request['filename'], 'bytes' => strlen($bytes), 'sha256' => $request['sha256'],
+            'url' => 'https://www.happa.bz/backlog/create_file.php?id=' . $request['ticket_id']),
+        'ticket_text_sha256' => hash('sha256', $saved['text']), 'already_attached' => $matches,
+        'verified_at' => date(DATE_ATOM), 'authenticated' => true, 'backlog_admin' => true);
 }
 
 /**
@@ -121,6 +190,9 @@ function backlogApplyRequest($request)
     if (!SEC_hasRights('backlog.admin') || !function_exists('BACKLOG_execute')) {
         throw new RuntimeException('The authenticated account lacks Backlog administration access.');
     }
+    if (($request['kind'] ?? '') === 'attachment') {
+        return backlogApplyAttachmentRequest($request);
+    }
     if (($request['kind'] ?? 'ticket') === 'status') {
         return backlogApplyStatusRequest($request);
     }
@@ -192,7 +264,7 @@ function backlogMain()
     $initialized = false;
     foreach ($files as $file) {
         $name = basename($file);
-        if (!preg_match('/^[a-zA-Z0-9_-]{1,100}\.json$/D', $name) || is_link($file) || filesize($file) > 65536) {
+        if (!preg_match('/^[a-zA-Z0-9_-]{1,100}\.json$/D', $name) || is_link($file) || filesize($file) > BACKLOG_ATTACHMENT_MAX_REQUEST) {
             continue;
         }
         $processing = $root . '/processing/' . $name;
@@ -200,7 +272,12 @@ function backlogMain()
             continue;
         }
         try {
-            $request = backlogValidateRequest(json_decode(file_get_contents($processing), true));
+            $body = file_get_contents($processing);
+            $decoded = json_decode($body, true);
+            if (($decoded['kind'] ?? '') !== 'attachment' && strlen($body) > 65536) {
+                throw new RuntimeException('The request exceeds 64 KiB.');
+            }
+            $request = backlogValidateRequest($decoded);
             if (!$initialized) {
                 $credentials = readCredentials();
                 bootstrapGeeklogSafely();
