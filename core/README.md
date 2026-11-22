@@ -6,6 +6,8 @@ Geeklog 2.2.2 本体のファイルのうち、Happa サイトで変更してい
 | ファイル | サーバー上の配置先 | Happa の変更 |
 |---|---|---|
 | `public_html/index.php` | `public_html/index.php` | 旧 `Blog` トピックから言語別トピック（`Blog_ja`/`Blog_en`）への転送、トップページの SEO ヘッダー（`happa_buildSeoHeader`）と `<title>`（日本語版はサブタイトル「灰と風の年代記」とジャンル、2026-11-07）、記事が 1 本もないトピック一覧への `noindex` |
+| `public_html/article.php` | `public_html/article.php` | 記事ページの Open Graph・Twitter カード（`happa_buildOpenGraphHeader`）。カード画像は記事の 1 枚目の画像（`images/articles/<sid>_1.<拡張子>`、300×157 以上）、無ければ共通の `ashwind-developer-blog-og.jpg`（2026-11-22） |
+| `public_html/layout/denim_three/functions.php` | `public_html/layout/denim_three/functions.php` | `happa_buildSeoHeader`・`happa_buildOpenGraphHeader`（画像の幅・高さを渡せる）・`happa_articleShareImage`（記事のカード画像を選ぶ） |
 | `public_html/robots.txt` | `public_html/robots.txt` | 末尾に `Disallow: /profiles.php`（「記事をメールで送る」等、ほぼボットだけが来る）と `Disallow: /comment.php` を追加（2026-11-02） |
 | `public_html/layout/denim_three/index.thtml` | `public_html/layout/denim_three/index.thtml` | `<head>` 先頭で GA4 のタグ `happa-analytics.js` を読む |
 | `public_html/web.config` | `public_html/web.config` | IIS の書き換え規則と応答ヘッダー（CSP など）。2026-11-02 に CSP の `connect-src` へ GA4 の送信先を追加（下記） |
@@ -38,3 +40,11 @@ Google Search Console で「ソフト 404」と判定された（`index.php?topi
   `www.google-analytics.com` と `region1.google-analytics.com` しか許しておらず、`gtag.js` が `analytics.google.com/g/collect`
   （失敗時は `www.google.com/g/collect`）へ送るようになってから、ブラウザが送信を止めて計測がほぼ途絶えていた。
   送信先は Google 側で変わることがあるので、計測が急に減ったら最初にブラウザの CSP 違反を確かめる。
+
+## 記事のカード画像（2026-11-22）
+
+X などで記事の URL を共有した時のカード画像（`og:image`・`twitter:image`）を、記事ごとの 1 枚目の画像にした。
+それまでは全記事が共通の `ashwind-developer-blog-og.jpg` で、毎日の告知が同じ見た目になっていた。
+記事取り込み（`happa-article-inbox`）が置く `images/articles/<sid>_1.<拡張子>` を使い、`og:image:width`・`og:image:height` は実際の画像の大きさにする。
+画像が無い・300×157 未満の記事は従来の共通画像のまま。テストはリポジトリのルートから `php -n core/tests/share-image.php`。
+変更前のファイルはサーバーの `backups/share-image-20261122/`。
