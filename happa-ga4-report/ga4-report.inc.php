@@ -23,7 +23,8 @@ class ReportException extends \RuntimeException
 }
 
 /**
- * Reads config.ini. Accepted keys: property_id, key_file, ca_bundle, timezone, history_days.
+ * Reads config.ini. Accepted keys: property_id, key_file, ca_bundle, timezone, history_days,
+ * search_console_site (optional: "sc-domain:example.com" or "https://www.example.com/").
  * Relative paths are resolved against $root.
  */
 function readConfig($root)
@@ -40,7 +41,7 @@ function readConfig($root)
     if (!is_array($values)) {
         throw new ReportException('CONFIG_INVALID', 'credentials/config.ini could not be parsed; its contents are not logged.');
     }
-    $allowed = array('property_id', 'key_file', 'ca_bundle', 'timezone', 'history_days');
+    $allowed = array('property_id', 'key_file', 'ca_bundle', 'timezone', 'history_days', 'search_console_site');
     foreach (array_keys($values) as $key) {
         if (!in_array($key, $allowed, true)) {
             throw new ReportException('CONFIG_INVALID', 'Unsupported key ' . $key . '. Allowed: ' . implode(', ', $allowed) . '.');
@@ -52,7 +53,12 @@ function readConfig($root)
         'ca_bundle' => trim(isset($values['ca_bundle']) ? $values['ca_bundle'] : ''),
         'timezone' => trim(isset($values['timezone']) && $values['timezone'] !== '' ? $values['timezone'] : 'Asia/Tokyo'),
         'history_days' => (int) (isset($values['history_days']) && $values['history_days'] !== '' ? $values['history_days'] : 90),
+        'search_console_site' => trim(isset($values['search_console_site']) ? $values['search_console_site'] : ''),
     );
+    if ($config['search_console_site'] !== ''
+        && !preg_match('#^(sc-domain:[a-z0-9][a-z0-9.\-]*[a-z0-9]|https?://[A-Za-z0-9.\-]+(:[0-9]+)?/)$#', $config['search_console_site'])) {
+        throw new ReportException('CONFIG_INVALID', 'search_console_site must be "sc-domain:<domain>" or a URL-prefix property such as "https://www.happa.bz/".');
+    }
     if (!preg_match('/^[0-9]{6,15}$/', $config['property_id'])) {
         throw new ReportException('CONFIG_INVALID', 'property_id must be the numeric GA4 property ID (not the G- measurement ID).');
     }
@@ -96,13 +102,19 @@ function base64Url($data)
     return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
 }
 
-/** Builds the RS256-signed JWT assertion for the OAuth 2.0 service account flow. */
-function buildAssertion(array $account, $now)
+const SCOPE_ANALYTICS = 'https://www.googleapis.com/auth/analytics.readonly';
+const SCOPE_SEARCH_CONSOLE = 'https://www.googleapis.com/auth/webmasters.readonly';
+
+/**
+ * Builds the RS256-signed JWT assertion for the OAuth 2.0 service account flow.
+ * Only read-only scopes: Analytics, plus Search Console when a site is configured.
+ */
+function buildAssertion(array $account, $now, $scope = SCOPE_ANALYTICS)
 {
     $header = array('alg' => 'RS256', 'typ' => 'JWT');
     $claims = array(
         'iss' => $account['client_email'],
-        'scope' => 'https://www.googleapis.com/auth/analytics.readonly',
+        'scope' => $scope,
         'aud' => $account['token_uri'],
         'iat' => $now,
         'exp' => $now + 3600,
@@ -180,13 +192,20 @@ class Client
     private $http;
     private $clock;
     private $token = null;
+    private $searchConsoleSite;
 
-    public function __construct(array $account, $propertyId, callable $http, callable $clock)
+    public function __construct(array $account, $propertyId, callable $http, callable $clock, $searchConsoleSite = '')
     {
         $this->account = $account;
         $this->propertyId = $propertyId;
         $this->http = $http;
         $this->clock = $clock;
+        $this->searchConsoleSite = (string) $searchConsoleSite;
+    }
+
+    public function searchConsoleSite()
+    {
+        return $this->searchConsoleSite;
     }
 
     private function accessToken()
@@ -194,7 +213,8 @@ class Client
         if ($this->token !== null) {
             return $this->token;
         }
-        $assertion = buildAssertion($this->account, (int) call_user_func($this->clock));
+        $scope = SCOPE_ANALYTICS . ($this->searchConsoleSite !== '' ? ' ' . SCOPE_SEARCH_CONSOLE : '');
+        $assertion = buildAssertion($this->account, (int) call_user_func($this->clock), $scope);
         $body = http_build_query(array(
             'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
             'assertion' => $assertion,
@@ -229,6 +249,31 @@ class Client
         $decoded = json_decode($raw, true);
         if (!is_array($decoded)) {
             throw new ReportException('API_ERROR', 'runReport returned a body that is not JSON.', true);
+        }
+        return $decoded;
+    }
+
+    /** Search Console searchAnalytics.query for the configured site (read-only). */
+    public function searchAnalytics(array $request)
+    {
+        if ($this->searchConsoleSite === '') {
+            throw new ReportException('SEARCH_CONSOLE_NOT_CONFIGURED', 'search_console_site is not set in config.ini.');
+        }
+        $url = 'https://www.googleapis.com/webmasters/v3/sites/' . rawurlencode($this->searchConsoleSite) . '/searchAnalytics/query';
+        list($status, $raw) = call_user_func($this->http, 'POST', $url,
+            array('Authorization: Bearer ' . $this->accessToken(), 'Content-Type: application/json'),
+            json_encode($request));
+        if ($status === 403) {
+            throw new ReportException('SEARCH_CONSOLE_PERMISSION_DENIED', describeApiError($status, $raw)
+                . '. Enable the Google Search Console API in the service account\'s Google Cloud project and add the happa-ga4-reader'
+                . ' service account e-mail as a user (Restricted is enough) on the Search Console property named by search_console_site.');
+        }
+        if ($status !== 200) {
+            throw new ReportException('SEARCH_CONSOLE_API_ERROR', describeApiError($status, $raw), $status >= 500 || $status === 429);
+        }
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) {
+            throw new ReportException('SEARCH_CONSOLE_API_ERROR', 'searchAnalytics.query returned a body that is not JSON.', true);
         }
         return $decoded;
     }
@@ -318,6 +363,87 @@ function breakdownRequest(array $range, $dimension)
 function breakdownDimensions()
 {
     return array('source_medium' => 'sessionSourceMedium', 'device' => 'deviceCategory', 'country' => 'country');
+}
+
+/** Search Console ranges (same windows as GA4; Search Console data usually lags two to three days). */
+function searchConsoleRanges(array $ranges)
+{
+    return array('last_7_days' => $ranges['last_7_days'], 'prev_7_days' => $ranges['prev_7_days'],
+        'last_28_days' => $ranges['last_28_days']);
+}
+
+function searchConsoleRequest(array $range, $dimension, $rowLimit)
+{
+    return array('startDate' => $range['start'], 'endDate' => $range['end'], 'dimensions' => array($dimension),
+        'type' => 'web', 'rowLimit' => $rowLimit);
+}
+
+/** Clicks, impressions, CTR (%) and average position from summed values. */
+function searchMetrics($clicks, $impressions, $positionSum)
+{
+    return array('clicks' => (int) $clicks, 'impressions' => (int) $impressions,
+        'ctr' => $impressions > 0 ? round($clicks * 100 / $impressions, 1) : 0.0,
+        'position' => $impressions > 0 ? round($positionSum / $impressions, 1) : null);
+}
+
+/**
+ * Optional Search Console section. Never fails the report: any error (including transient ones,
+ * after the GA4 data has been fetched) is recorded in the section and in "enrichment".
+ * Returns array(section, per-article metrics keyed by sid and range, error label or null).
+ */
+function buildSearchConsole(Client $client, array $ranges)
+{
+    if ($client->searchConsoleSite() === '') {
+        return array(array('status' => 'not_configured'), array(), null);
+    }
+    $perArticle = array();
+    $totals = array();
+    try {
+        foreach (searchConsoleRanges($ranges) as $name => $range) {
+            $response = $client->searchAnalytics(searchConsoleRequest($range, 'page', 5000));
+            $rows = isset($response['rows']) && is_array($response['rows']) ? $response['rows'] : array();
+            $all = array(0, 0, 0.0);
+            $art = array(0, 0, 0.0);
+            $sums = array();
+            foreach ($rows as $row) {
+                $page = isset($row['keys'][0]) ? (string) $row['keys'][0] : '';
+                $clicks = isset($row['clicks']) ? (float) $row['clicks'] : 0.0;
+                $impressions = isset($row['impressions']) ? (float) $row['impressions'] : 0.0;
+                $position = isset($row['position']) ? (float) $row['position'] : 0.0;
+                $all[0] += $clicks; $all[1] += $impressions; $all[2] += $position * $impressions;
+                $sid = strpos($page, 'article.php') !== false ? storyIdFromPath($page) : null;
+                if ($sid === null) {
+                    continue;
+                }
+                $art[0] += $clicks; $art[1] += $impressions; $art[2] += $position * $impressions;
+                if (!isset($sums[$sid])) {
+                    $sums[$sid] = array(0, 0, 0.0);
+                }
+                $sums[$sid][0] += $clicks; $sums[$sid][1] += $impressions; $sums[$sid][2] += $position * $impressions;
+            }
+            foreach ($sums as $sid => $v) {
+                $perArticle[$sid][$name] = searchMetrics($v[0], $v[1], $v[2]);
+            }
+            $totals[$name] = array('site' => searchMetrics($all[0], $all[1], $all[2]),
+                'articles' => searchMetrics($art[0], $art[1], $art[2]), 'pages' => count($rows));
+        }
+        $response = $client->searchAnalytics(searchConsoleRequest($ranges['last_28_days'], 'query', 15));
+        $queries = array();
+        foreach (isset($response['rows']) && is_array($response['rows']) ? $response['rows'] : array() as $row) {
+            $impressions = isset($row['impressions']) ? (float) $row['impressions'] : 0.0;
+            $queries[] = array('query' => isset($row['keys'][0]) ? (string) $row['keys'][0] : '')
+                + searchMetrics(isset($row['clicks']) ? $row['clicks'] : 0, $impressions,
+                    (isset($row['position']) ? (float) $row['position'] : 0.0) * $impressions);
+        }
+    } catch (ReportException $e) {
+        return array(array('status' => 'failed', 'error_code' => $e->codeName), array(), 'search_console: ' . $e->codeName);
+    }
+    return array(array(
+        'status' => 'ok',
+        'note' => 'Google Search (web). Search Console data usually lags 2-3 days, so the latest days can be incomplete. Anonymized queries are not listed by Google.',
+        'totals' => $totals,
+        'top_queries_last_28_days' => $queries,
+    ), $perArticle, null);
 }
 
 /** Runs the reports and builds the article summary written to latest.json. */
@@ -429,6 +555,10 @@ function buildReport(Client $client, $today, $generatedAt)
             $enrichment['errors'][] = 'breakdown ' . $key . ': ' . $e->codeName;
         }
     }
+    list($searchConsole, $search, $searchError) = buildSearchConsole($client, $ranges);
+    if ($searchError !== null) {
+        $enrichment['errors'][] = $searchError;
+    }
     if ($enrichment['errors']) {
         $enrichment['status'] = 'partial';
     }
@@ -455,6 +585,13 @@ function buildReport(Client $client, $today, $generatedAt)
             );
         }
         $entry['views_change_7_days'] = $entry['last_7_days']['views'] - $entry['prev_7_days']['views'];
+        if ($searchConsole['status'] === 'ok') {
+            // Google Search clicks and impressions of this article (Search Console); zero when it had none.
+            $entry['search'] = array();
+            foreach (array_keys(searchConsoleRanges($ranges)) as $name) {
+                $entry['search'][$name] = isset($search[$sid][$name]) ? $search[$sid][$name] : searchMetrics(0, 0, 0.0);
+            }
+        }
         $out[] = $entry;
     }
     usort($out, function ($a, $b) {
@@ -485,6 +622,7 @@ function buildReport(Client $client, $today, $generatedAt)
         'totals' => $totals,
         'enrichment' => $enrichment,
         'breakdowns' => $breakdowns,
+        'search_console' => $searchConsole,
         'articles' => $out,
     );
 }
