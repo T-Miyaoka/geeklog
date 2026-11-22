@@ -298,13 +298,23 @@ if ($A['count'] > 0) {
             $headercode .= LB . '<meta name="description" content="'
                 . htmlspecialchars($articleDescription, ENT_QUOTES, 'UTF-8') . '">';
         }
-        $articleImage = $_CONF['site_url'] . '/images/articles/ashwind-developer-blog-og.jpg';
+        // Happa (2026-11-22): the share card uses the article's first image, else the common blog image.
+        list($articleImage, $articleImageWidth, $articleImageHeight) = happa_articleShareImage(
+            $article->getSid(),
+            $_CONF['site_url'] . '/images/articles/ashwind-developer-blog-og.jpg',
+            $_CONF['path_images'],
+            $_CONF['site_url'] . '/images'
+        );
         $headercode .= LB . happa_buildOpenGraphHeader(
             $pagetitle,
             $articleDescription,
             $permalink,
             $articleImage,
-            'article'
+            'article',
+            '',
+            '',
+            $articleImageWidth,
+            $articleImageHeight
         );
 
         // Add hreflang link element if Multi Language Content is setup

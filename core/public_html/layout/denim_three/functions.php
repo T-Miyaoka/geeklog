@@ -103,7 +103,35 @@ function happa_buildSeoHeader($title, $description, $canonical, $image, $type, $
     return $header;
 }
 
-function happa_buildOpenGraphHeader($title, $description, $canonical, $image, $type = 'website', $locale = '', $alternateLocale = '')
+/**
+ * Share-card image of an article (2026-11-22): the article's first image
+ * (images/articles/<sid>_1.<ext>, written by the article inbox) so that X and
+ * link previews show the article's own screenshot. Falls back to $fallback when
+ * the article has no usable first image. Returns array(url, width, height).
+ */
+function happa_articleShareImage($sid, $fallback, $imagesPath, $imagesUrl)
+{
+    $result = array($fallback, 1200, 630);
+    if (!is_string($sid) || !preg_match('/^[A-Za-z0-9_.\-]{1,128}$/', $sid)) {
+        return $result;
+    }
+    foreach (array('jpg', 'jpeg', 'png', 'gif', 'webp') as $extension) {
+        $name = $sid . '_1.' . $extension;
+        $file = rtrim($imagesPath, '/\\') . DIRECTORY_SEPARATOR . 'articles' . DIRECTORY_SEPARATOR . $name;
+        if (!is_file($file)) {
+            continue;
+        }
+        $size = @getimagesize($file);
+        // X needs at least 300x157 for a large summary card.
+        if (is_array($size) && $size[0] >= 300 && $size[1] >= 157) {
+            $result = array(rtrim($imagesUrl, '/') . '/articles/' . rawurlencode($name), (int) $size[0], (int) $size[1]);
+        }
+        break;
+    }
+    return $result;
+}
+
+function happa_buildOpenGraphHeader($title, $description, $canonical, $image, $type = 'website', $locale = '', $alternateLocale = '', $imageWidth = 1200, $imageHeight = 630)
 {
     $escape = static function ($value) {
         return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -122,8 +150,8 @@ function happa_buildOpenGraphHeader($title, $description, $canonical, $image, $t
     $header .= '<meta property="og:description" content="' . $escape($description) . '">' . LB;
     $header .= '<meta property="og:url" content="' . $escape($canonical) . '">' . LB;
     $header .= '<meta property="og:image" content="' . $escape($image) . '">' . LB;
-    $header .= '<meta property="og:image:width" content="1200">' . LB;
-    $header .= '<meta property="og:image:height" content="630">' . LB;
+    $header .= '<meta property="og:image:width" content="' . (int) $imageWidth . '">' . LB;
+    $header .= '<meta property="og:image:height" content="' . (int) $imageHeight . '">' . LB;
     $header .= '<meta property="og:locale" content="' . $escape($locale) . '">' . LB;
     $header .= '<meta property="og:locale:alternate" content="' . $escape($alternateLocale) . '">' . LB;
     $header .= '<meta name="twitter:card" content="summary_large_image">' . LB;
