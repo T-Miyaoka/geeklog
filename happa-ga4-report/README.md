@@ -2,7 +2,7 @@
 
 開発者ブログのテーマ選びの参考にするため、Google アナリティクス（GA4）から記事別の閲覧数と滞在時間を毎日 06:00 に取得し、
 JSON に保存する CLI です。Windows のタスクスケジューラーで実行します。`public_html` の外に置き、Geeklog の設定やデータベースには触れません。
-読み取り専用のスコープ（`analytics.readonly`）だけを使い、GA4 の設定は変更しません。
+読み取り専用のスコープ（`analytics.readonly`、Search Console を設定した時は `webmasters.readonly` も）だけを使い、GA4 と Search Console の設定は変更しません。
 
 ## サーバー上の配置
 
@@ -84,6 +84,22 @@ GA4 Data API の `runReport` を、次の 4 期間それぞれについて呼ぶ
   追加の取得が API に拒否されても、閲覧数などの本体は従来どおり保存し、`engaged_sessions` と該当の `breakdowns` は `null` になる。
   一時的な失敗（429・5xx、通信エラー）は本体と同じく全体を再試行する。
 - `--check` は追加の取得も 1 件ずつ試し、拒否されたものを `WARN:` で示す（日次の実行は止めない）。
+
+### Google 検索の表示回数・クリック数（Search Console、任意、2026-11-22）
+
+閲覧の大半がボットで、人の読者が検索から来ているかどうかが GA4 だけでは分からないため、`config.ini` に
+`search_console_site` を書いた時だけ Search Console API（`searchAnalytics.query`、読み取り専用スコープ `webmasters.readonly`）からも取得する。
+
+- 設定: Google Cloud のプロジェクト（`happa-ga4-reader` のもの）で **Google Search Console API** を有効にし、Search Console の
+  「設定 > ユーザーと権限」でサービスアカウントのメールアドレスを「制限付き」で追加し、`search_console_site` にプロパティを書く
+  （ドメイン プロパティは `sc-domain:happa.bz`、URL プレフィックスは `https://www.happa.bz/`）。`--check` で `OK: Search Console request accepted.` を確かめる。
+- `search_console`: `status`（`ok` / `not_configured` / `failed` と `error_code`）、`totals.<期間>.site`（サイト全体）と `.articles`（記事ページだけ）の
+  `clicks`・`impressions`・`ctr`（%）・`position`（表示回数で重み付けした平均掲載順位）、`pages`（行数）、`top_queries_last_28_days`（上位 15 の検索語）。
+  期間は `last_7_days`・`prev_7_days`・`last_28_days`（GA4 と同じ日付。Search Console は 2〜3 日遅れるので直近の日は少なめに出る）。
+- `articles[].search.<期間>`: その記事の Google 検索のクリック・表示回数（URL の違いは合算）。`status` が `ok` の時だけ付く。
+- Search Console の取得に失敗しても（権限、API 無効、一時的な障害を含む）、GA4 の本体は保存し、`search_console.status` を `failed`、
+  `enrichment.errors` に `search_console: <コード>` を書く。再試行はしない。
+- エラーコード: `SEARCH_CONSOLE_PERMISSION_DENIED`（API が無効、又はサービスアカウントがプロパティのユーザーでない）、`SEARCH_CONSOLE_API_ERROR`。
 
 ## エラーコード
 

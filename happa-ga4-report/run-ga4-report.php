@@ -55,7 +55,7 @@ try {
     ga4Log('RUN_STARTED: mode=' . $status['mode'] . ' today=' . $today);
     $account = Happa\Ga4Report\readServiceAccount($config['key_file']);
     $client = new Client($account, $config['property_id'],
-        Happa\Ga4Report\curlTransport($config['ca_bundle']), function () { return time(); });
+        Happa\Ga4Report\curlTransport($config['ca_bundle']), function () { return time(); }, $config['search_console_site']);
 
     if ($check) {
         $ranges = Happa\Ga4Report\dateRanges($today);
@@ -79,6 +79,17 @@ try {
                 ga4Log('CHECK_OPTIONAL_FAILED: ' . $label . ' ' . $e->codeName);
                 echo "WARN: " . $label . " request rejected (" . $e->codeName . "); the daily report continues without it.\n";
             }
+        }
+        if ($config['search_console_site'] !== '') {
+            try {
+                $client->searchAnalytics(Happa\Ga4Report\searchConsoleRequest($ranges['last_7_days'], 'page', 1));
+                echo "OK: Search Console request accepted.\n";
+            } catch (ReportException $e) {
+                ga4Log('CHECK_OPTIONAL_FAILED: search_console ' . $e->codeName);
+                echo "WARN: Search Console request rejected (" . $e->codeName . "); the daily report continues without it.\n";
+            }
+        } else {
+            echo "INFO: search_console_site is not set; the report has no Search Console section.\n";
         }
         exit(0);
     }

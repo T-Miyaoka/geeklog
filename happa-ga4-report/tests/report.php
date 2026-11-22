@@ -166,6 +166,74 @@ try { G\buildReport(new G\Client($account, '123456789', $flaky, function () { re
 check($ok, 'a transient failure during enrichment is retried like the main report');
 check($report['report_date'] === '2026-10-25' && $report['totals']['last_7_days']['views'] === 57, 'report date and totals');
 
+// --- Search Console (optional) -------------------------------------------------
+check($report['search_console'] === array('status' => 'not_configured') && !isset($report['articles'][0]['search']),
+    'without search_console_site the report has no Search Console data and makes no Search Console request');
+file_put_contents($fixture . '/credentials/config.ini', "property_id=123456789\nsearch_console_site=www.happa.bz\n");
+try { G\readConfig($fixture); $ok = false; } catch (G\ReportException $e) { $ok = $e->codeName === 'CONFIG_INVALID'; }
+check($ok, 'search_console_site must be sc-domain:<domain> or a URL prefix ending with /');
+file_put_contents($fixture . '/credentials/config.ini', "property_id=123456789\nsearch_console_site=sc-domain:happa.bz\n");
+check(G\readConfig($fixture)['search_console_site'] === 'sc-domain:happa.bz', 'a domain property is accepted');
+file_put_contents($fixture . '/credentials/config.ini', "property_id=123456789\nsearch_console_site=https://www.happa.bz/\n");
+check(G\readConfig($fixture)['search_console_site'] === 'https://www.happa.bz/', 'a URL-prefix property is accepted');
+
+$scRequests = array();
+$scopes = array();
+$withSearch = function ($method, $url, $headers, $body) use ($transport, &$scRequests, &$scopes) {
+    if ($url === 'https://oauth2.googleapis.com/token') {
+        parse_str($body, $form);
+        $parts = explode('.', $form['assertion']);
+        $scopes[] = json_decode(base64_decode(strtr($parts[1], '-_', '+/')), true)['scope'];
+        return $transport($method, $url, $headers, $body);
+    }
+    if (strpos($url, 'https://www.googleapis.com/webmasters/v3/sites/') !== 0) {
+        return $transport($method, $url, $headers, $body);
+    }
+    $req = json_decode($body, true);
+    $scRequests[] = array($url, $req);
+    if ($req['dimensions'] === array('query')) {
+        return array(200, json_encode(array('rows' => array(array('keys' => array('ashwind chronicle'), 'clicks' => 3, 'impressions' => 40, 'ctr' => 0.075, 'position' => 4.5)))));
+    }
+    $scale = $req['startDate'] === '2026-09-28' ? 4 : 1;
+    return array(200, json_encode(array('rows' => array(
+        array('keys' => array('https://www.happa.bz/article.php?story=devblog-059_ja'), 'clicks' => 2 * $scale, 'impressions' => 50 * $scale, 'position' => 8.0),
+        array('keys' => array('https://www.happa.bz/article.php?story=devblog-059_ja&fbclid=q'), 'clicks' => 0, 'impressions' => 50 * $scale, 'position' => 12.0),
+        array('keys' => array('https://www.happa.bz/'), 'clicks' => 5 * $scale, 'impressions' => 100 * $scale, 'position' => 3.0)))));
+};
+$scClient = new G\Client($account, '123456789', $withSearch, function () { return 1700000000; }, 'sc-domain:happa.bz');
+$sc = G\buildReport($scClient, '2026-10-26', 'x');
+check($scopes === array('https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly'),
+    'with a site, one token asks for read-only Analytics and read-only Search Console');
+check(count($scRequests) === 4 && $scRequests[0][0] === 'https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Ahappa.bz/searchAnalytics/query'
+    && $scRequests[0][1]['dimensions'] === array('page') && $scRequests[0][1]['startDate'] === '2026-10-19' && $scRequests[3][1]['rowLimit'] === 15,
+    'Search Console: pages for 7 days, the previous 7 days and 28 days, then the top 15 queries of 28 days');
+$a59 = null;
+foreach ($sc['articles'] as $art) { if ($art['sid'] === 'devblog-059_ja') { $a59 = $art; } }
+check($sc['search_console']['status'] === 'ok' && $sc['enrichment']['status'] === 'ok'
+    && $a59['search']['last_7_days'] === array('clicks' => 2, 'impressions' => 100, 'ctr' => 2.0, 'position' => 10.0)
+    && $a59['search']['last_28_days']['clicks'] === 8,
+    'per-article clicks and impressions combine URL variants; position is weighted by impressions');
+check($sc['search_console']['totals']['last_7_days']['site'] === array('clicks' => 7, 'impressions' => 200, 'ctr' => 3.5, 'position' => 6.5)
+    && $sc['search_console']['totals']['last_7_days']['articles']['impressions'] === 100
+    && $sc['search_console']['top_queries_last_28_days'][0] === array('query' => 'ashwind chronicle', 'clicks' => 3, 'impressions' => 40, 'ctr' => 7.5, 'position' => 4.5),
+    'site and article totals and top queries');
+$scDenied = function ($method, $url, $headers, $body) use ($transport) {
+    if (strpos($url, 'webmasters') !== false) {
+        return array(403, '{"error":{"status":"PERMISSION_DENIED","message":"User does not have sufficient permission for site"}}');
+    }
+    return $transport($method, $url, $headers, $body);
+};
+$denied = G\buildReport(new G\Client($account, '123456789', $scDenied, function () { return 1700000000; }, 'sc-domain:happa.bz'), '2026-10-26', 'x');
+check($denied['search_console'] === array('status' => 'failed', 'error_code' => 'SEARCH_CONSOLE_PERMISSION_DENIED')
+    && $denied['enrichment']['errors'] === array('search_console: SEARCH_CONSOLE_PERMISSION_DENIED') && $denied['totals']['last_7_days']['views'] === 57
+    && !isset($denied['articles'][0]['search']), 'a refused Search Console request is recorded and the GA4 report is kept');
+$scBusy = function ($method, $url, $headers, $body) use ($transport) {
+    return strpos($url, 'webmasters') !== false ? array(503, '{"error":{"status":"UNAVAILABLE"}}') : $transport($method, $url, $headers, $body);
+};
+$busySc = G\buildReport(new G\Client($account, '123456789', $scBusy, function () { return 1700000000; }, 'sc-domain:happa.bz'), '2026-10-26', 'x');
+check($busySc['search_console']['status'] === 'failed' && $busySc['enrichment']['status'] === 'partial',
+    'a Search Console outage does not fail or retry the whole report');
+
 // --- Errors ------------------------------------------------------------------
 $deny = new G\Client($account, '123456789', function ($m, $u) {
     return strpos($u, 'oauth2') !== false ? array(200, '{"access_token":"t"}') : array(403, '{"error":{"status":"PERMISSION_DENIED","message":"User does not have sufficient permissions"}}');
