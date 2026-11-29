@@ -153,6 +153,9 @@ function validateManifest($packagePath)
     if (array_key_exists('x_text', $manifest) && (!is_string($manifest['x_text']) || trim($manifest['x_text']) === '' || strlen($manifest['x_text']) > 12000)) {
         throw new RuntimeException('x_text must be a non-empty string of at most 12000 bytes.');
     }
+    if (array_key_exists('x_image_post', $manifest)) {
+        importerValidateImagePost($packagePath, $manifest['x_image_post']);
+    }
 
     $seenSid = array();
     $seenLanguage = array();
@@ -810,6 +813,37 @@ function importerArticleChildMain($packageName, $index)
     }
 }
 
+/**
+ * Optional image announcement (2026-11-30): {"text": first post without links, "images": 1-4
+ * package images (JPEG/PNG, at most 5 MB), "reply_text": reply to it with the article URLs}.
+ * Returns the absolute image paths.
+ */
+function importerValidateImagePost($packagePath, $value)
+{
+    if (!is_array($value) || isListArray($value) || array_diff(array_keys($value), array('text', 'images', 'reply_text'))) {
+        throw new RuntimeException('x_image_post must be an object with text, images and reply_text.');
+    }
+    foreach (array('text', 'reply_text') as $field) {
+        if (!isset($value[$field]) || !is_string($value[$field]) || trim($value[$field]) === '' || strlen($value[$field]) > 12000) {
+            throw new RuntimeException('x_image_post.' . $field . ' must be a non-empty string of at most 12000 bytes.');
+        }
+    }
+    if (!isset($value['images']) || !isListArray($value['images']) || count($value['images']) < 1 || count($value['images']) > 4) {
+        throw new RuntimeException('x_image_post.images must list 1 to 4 package images.');
+    }
+    $paths = array();
+    foreach ($value['images'] as $relative) {
+        $path = canonicalChildPath($packagePath, $relative);
+        $info = @getimagesize($path);
+        $size = filesize($path);
+        if (!is_array($info) || !in_array($info[2], array(IMAGETYPE_JPEG, IMAGETYPE_PNG), true) || $size === false || $size < 1 || $size > 5 * 1024 * 1024) {
+            throw new RuntimeException('x_image_post.images must be JPEG or PNG files of at most 5 MB: ' . basename((string) $relative));
+        }
+        $paths[] = $path;
+    }
+    return $paths;
+}
+
 /** Top-level package flag: announce the published articles on X after the import. */
 function importerAnnouncementRequested(array $manifest)
 {
@@ -923,11 +957,46 @@ function importerAnnounceOnX(array $manifest, $uid, array $options = array())
             }
         }
 
+        $imagePost = null;
+        if (isset($manifest['x_image_post'])) {
+            try {
+                if (!isset($options['package_path'])) { throw new RuntimeException('パッケージの場所が分からないため画像を読めません。'); }
+                $images = array();
+                foreach (importerValidateImagePost($options['package_path'], $manifest['x_image_post']) as $path) {
+                    $bytes = file_get_contents($path);
+                    if ($bytes === false) { throw new RuntimeException('告知の画像を読めません: ' . basename($path)); }
+                    $images[] = $bytes;
+                }
+                $imagePost = array('text' => str_replace(array("\r\n", "\r"), "\n", $manifest['x_image_post']['text']),
+                    'reply_text' => str_replace(array("\r\n", "\r"), "\n", $manifest['x_image_post']['reply_text']), 'images' => $images);
+                \Happa\XPost\Text::validateImagePost($imagePost['text'], $imagePost['reply_text'], $articles);
+            } catch (RuntimeException $error) {
+                return importerAnnouncementResult('failed', '', '画像付きの告知を確認してください: ' . $error->getMessage());
+            }
+        }
+
         $client = isset($options['client']) ? $options['client'] : new \Happa\XPost\Client($store->configuration(), null, $store);
         $before = array_flip(array_keys($history));
         try {
-            $entry = (new \Happa\XPost\Publisher($store))->publish($articles, $text, $uid, $client);
-            return importerAnnouncementResult('posted', isset($entry['url']) ? $entry['url'] : '', '');
+            $publisher = new \Happa\XPost\Publisher($store);
+            if ($imagePost === null) {
+                $entry = $publisher->publish($articles, $text, $uid, $client);
+                return importerAnnouncementResult('posted', isset($entry['url']) ? $entry['url'] : '', '');
+            }
+            $entry = $publisher->publishImageAnnouncement($articles, $imagePost['text'], $imagePost['images'], $imagePost['reply_text'], $text, $uid, $client);
+            $result = importerAnnouncementResult('posted', isset($entry['url']) ? $entry['url'] : '', '');
+            $result['format'] = isset($entry['format']) ? $entry['format'] : 'text';
+            if (!empty($entry['media_error'])) {
+                $result['reason'] = '画像を送れなかったため、URL 付きの文だけで告知しました（' . $entry['media_error'] . '）。';
+            } elseif (isset($entry['reply_state'])) {
+                $result['reply_state'] = $entry['reply_state'];
+                $result['reply_url'] = isset($entry['reply_url']) ? $entry['reply_url'] : '';
+                if ($entry['reply_state'] !== 'posted') {
+                    $result['reason'] = '画像付きの投稿はできましたが、記事の URL の返信は' . ($entry['reply_state'] === 'uncertain' ? '結果不明' : '失敗')
+                        . 'です（' . (isset($entry['reply_error']) ? $entry['reply_error'] : '') . '）。X で確かめ、無ければ次の文をその投稿への返信として手で投稿してください: ' . $imagePost['reply_text'];
+                }
+            }
+            return $result;
         } catch (Throwable $error) {
             $reason = $error instanceof RuntimeException ? $error->getMessage() : get_class($error);
             // Publisher records "sending" before the request and "uncertain" when the outcome
@@ -959,11 +1028,11 @@ function importerAnnounceOnX(array $manifest, $uid, array $options = array())
 }
 
 /** Runs the announcement for a completed package and logs its outcome. */
-function importerAnnounceAndLog(array $manifest, $uid, $packageName)
+function importerAnnounceAndLog(array $manifest, $uid, $packageName, $packagePath)
 {
     importerLog('X_ANNOUNCEMENT_STARTED: package ' . $packageName . ' requested announce_on_x.');
-    $result = importerAnnounceOnX($manifest, $uid);
-    $detail = $result['state'] === 'posted' ? $result['url'] : $result['reason'];
+    $result = importerAnnounceOnX($manifest, $uid, array('package_path' => $packagePath));
+    $detail = $result['state'] === 'posted' ? $result['url'] . (isset($result['reply_url']) && $result['reply_url'] !== '' ? ' reply ' . $result['reply_url'] : '') . ($result['reason'] !== '' ? ' (' . $result['reason'] . ')' : '') : $result['reason'];
     importerLog('X_ANNOUNCEMENT_' . strtoupper($result['state']) . ': ' . $detail);
     return $result;
 }
@@ -1126,7 +1195,7 @@ function main()
         if (importerAnnouncementRequested($manifest)) {
             // Every article is saved and verified (including draft=0 for publish=true) at this
             // point. The announcement's outcome never fails the import.
-            $importResult['x_announcement'] = importerAnnounceAndLog($manifest, $_USER['uid'], $packageName);
+            $importResult['x_announcement'] = importerAnnounceAndLog($manifest, $_USER['uid'], $packageName, $processingPath);
         }
         file_put_contents($processingPath . '/import-result.json', json_encode($importResult, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         movePackage($processingPath, uniqueDestination(HAPPA_IMPORT_ROOT . '/inbox/done', $packageName));

@@ -96,6 +96,24 @@ A package may ask the importer to announce its published articles on X once the 
 - The outcome never fails the import. `import-result.json` gets `"x_announcement": {"state": "posted" | "skipped" | "failed" | "uncertain", "url": "...", "reason": "..."}` and the log gets `X_ANNOUNCEMENT_STARTED` and `X_ANNOUNCEMENT_<STATE>` (no credentials). `skipped` means nothing was sent (setting off, no published article, interval, already announced, not public). `failed` means nothing was posted (permission, text, budget, a clear X refusal; a refused post can be retried from the X-Post screen). `uncertain` means the request may have reached X; confirm on X and reconcile it on the X-Post screen. There is no automatic retry or scheduling.
 - The Task Scheduler identity needs, in `C:\inetpub\wwwroot\geeklog\2_2_2\data\xpost`: read on `credentials.json`; read/write on `history.json`, `api-budget.json`, `posting.lock` and `budget.lock`; and create files / delete in the folder (X-Post saves through a temporary file that replaces the JSON). Without them the result is `failed` with the missing permission named. Grant them with NTFS permissions; the importer never changes permissions.
 
+### Image announcement (`x_image_post`, 2026-11-30)
+
+Posts with an external link are shown to far fewer people on X and cost more ($0.200 against $0.015). A package can therefore announce with an image and put the article URLs in a reply:
+
+```json
+"x_image_post": {
+  "text": "first post: a short text without links (280-character weighting)",
+  "images": ["images/ja-01-....jpg"],
+  "reply_text": "reply to the first post: must contain every announced article URL"
+}
+```
+
+- `images` lists 1 to 4 files inside the package (JPEG or PNG, at most 5 MB each); they are checked when the manifest is validated, so a bad value fails the import before anything is published.
+- The flow is: account check, `POST /2/media/upload` (JSON, base64, `tweet_image`) for each image, `POST /2/tweets` with `media.media_ids`, then `POST /2/tweets` with `reply.in_reply_to_tweet_id` and `reply_text`. One history entry holds both (`format: image`, `reply_state`, `reply_url`); the interval, duplicate, "sending" and budget rules are the same as for a text announcement.
+- If an image cannot be uploaded, nothing has been posted yet, so the importer falls back to the ordinary single post with `x_text` (or the default text); the result is `posted` with `format: text` and the upload error in `reason`. Keep a valid `x_text` with the URLs in the package for this.
+- If the reply fails, the first post stays posted. `x_announcement` then has `reply_state: failed` or `uncertain` and `reason` gives the reply text to post by hand; nothing is resent automatically.
+- X-Post's reply-comment sync already ignores the account's own posts, so the link reply is not treated as a reader comment.
+
 Test: `php -n happa-article-inbox/tests/x-announce.php` covers the flag, the setting, interval, duplicate, success, X refusal, unknown outcome, budget and missing permissions with a stand-in X API (no network). `import-package.php` checks that skipped and failed announcements still complete the import.
 
 The run log distinguishes an empty queue (credentials are not read in normal polling mode) from missing/unreadable/malformed credentials, Geeklog initialization failures, an unknown or inactive username, a rejected password, and global/topic permission failures. Initialization exceptions include only the exception class and source basename/line; the exception message is suppressed because it can contain sensitive configuration. The runner never logs the configured username or password. A queue-empty run is not an authentication test; use `--check-credentials` for that check without creating an article.

@@ -89,6 +89,8 @@ class Budget
         if ($method === 'POST' && $path === '/2/tweets') {
             return !empty($payload['text']) && preg_match('~https?://~i', $payload['text']) ? 200 : 15;
         }
+        // Media upload has no line on X's rate card (2026-11); reserve as much as a plain post.
+        if ($method === 'POST' && $path === '/2/media/upload') { return 15; }
         if ($method === 'GET' && $path === '/2/users/me') { return 10; }
         if ($method === 'GET' && preg_match('~^/2/tweets/[0-9]+\?~', $path)) { return 5; }
         if ($method === 'GET' && strpos($path, '/2/tweets/search/recent?') === 0) {
