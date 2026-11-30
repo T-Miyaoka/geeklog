@@ -183,7 +183,7 @@ file_put_contents($imagePackage . '/images/ja-01.png', $png);
 file_put_contents($imagePackage . '/images/not-image.jpg', 'text');
 expect(count(importerValidateImagePost($imagePackage, array('text' => 't', 'images' => array('images/ja-01.png'), 'reply_text' => 'r'))) === 1, 'x_image_post with one package PNG is valid');
 foreach (array(
-    array('text' => 't', 'images' => array('images/ja-01.png')),
+    array('text' => 't', 'images' => array('images/ja-01.png'), 'reply_text' => ''),
     array('text' => '', 'images' => array('images/ja-01.png'), 'reply_text' => 'r'),
     array('text' => 't', 'images' => array(), 'reply_text' => 'r'),
     array('text' => 't', 'images' => array('images/not-image.jpg'), 'reply_text' => 'r'),
@@ -260,6 +260,21 @@ $result = importerAnnounceOnX($noUrl, 7, imageOptions($dir, imageClient($calls, 
 expect($result['state'] === 'failed' && strpos($result['reason'], 'URL') !== false && $calls === array(), 'a reply text without the article URLs fails before any request');
 $result = importerAnnounceOnX($imagePair, 7, options(storeDir('image-no-path'), imageClient($calls, $bodies, $dir)));
 expect($result['state'] === 'failed' && $calls === array(), 'without the package path the image announcement fails before any request');
+
+// No-link image announcement (2026-11-30): reply_text omitted, one cheap post without a URL.
+expect(count(importerValidateImagePost($imagePackage, array('text' => 't', 'images' => array('images/ja-01.png')))) === 1, 'x_image_post without reply_text is valid');
+$noLink = $pair + array('x_image_post' => array('text' => "開発者ブログ #68：画像の説明\n#AshwindChronicle", 'images' => array('images/ja-01.png')));
+$dir = storeDir('image-no-link'); $calls = array(); $bodies = array();
+$result = importerAnnounceOnX($noLink, 7, imageOptions($dir, imageClient($calls, $bodies, $dir)));
+$history = readJson($dir, 'history'); $entry = reset($history);
+expect($result['state'] === 'posted' && $result['format'] === 'image' && $result['reply_state'] === 'none' && $result['reason'] === '', 'the no-link announcement posts the image alone: ' . json_encode($result, JSON_UNESCAPED_UNICODE));
+expect($calls === array('GET /2/users/me', 'POST /2/media/upload', 'POST /2/tweets') && strpos(json_encode($bodies[2]), 'http') === false, 'one upload and one post without any URL, no reply');
+$budget = readJson($dir, 'api-budget'); $month = reset($budget);
+expect($month['spent'] === 40 && $entry['reply_state'] === 'none', 'budget: account 10 + upload 15 + post without URL 15 = $0.040');
+$dir = storeDir('image-no-link-upload-refused'); $calls = array(); $bodies = array();
+$result = importerAnnounceOnX($noLink, 7, imageOptions($dir, imageClient($calls, $bodies, $dir, 400)));
+expect($result['state'] === 'posted' && $result['format'] === 'text' && strpos($result['reason'], '文だけで告知') !== false
+    && $bodies[2] === array('text' => $noLink['x_image_post']['text']), 'a refused upload in the no-link mode posts the text alone, still without a URL');
 
 $remove = function ($path) use (&$remove) {
     if (is_dir($path) && !is_link($path)) { foreach (array_diff(scandir($path), array('.', '..')) as $name) { $remove($path . '/' . $name); } rmdir($path); }

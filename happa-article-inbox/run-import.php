@@ -824,6 +824,8 @@ function importerValidateImagePost($packagePath, $value)
         throw new RuntimeException('x_image_post must be an object with text, images and reply_text.');
     }
     foreach (array('text', 'reply_text') as $field) {
+        // reply_text is optional: without it the announcement is the image post alone, with no link.
+        if ($field === 'reply_text' && !array_key_exists($field, $value)) { continue; }
         if (!isset($value[$field]) || !is_string($value[$field]) || trim($value[$field]) === '' || strlen($value[$field]) > 12000) {
             throw new RuntimeException('x_image_post.' . $field . ' must be a non-empty string of at most 12000 bytes.');
         }
@@ -968,7 +970,7 @@ function importerAnnounceOnX(array $manifest, $uid, array $options = array())
                     $images[] = $bytes;
                 }
                 $imagePost = array('text' => str_replace(array("\r\n", "\r"), "\n", $manifest['x_image_post']['text']),
-                    'reply_text' => str_replace(array("\r\n", "\r"), "\n", $manifest['x_image_post']['reply_text']), 'images' => $images);
+                    'reply_text' => isset($manifest['x_image_post']['reply_text']) ? str_replace(array("\r\n", "\r"), "\n", $manifest['x_image_post']['reply_text']) : '', 'images' => $images);
                 \Happa\XPost\Text::validateImagePost($imagePost['text'], $imagePost['reply_text'], $articles);
             } catch (RuntimeException $error) {
                 return importerAnnouncementResult('failed', '', '画像付きの告知を確認してください: ' . $error->getMessage());
@@ -987,11 +989,11 @@ function importerAnnounceOnX(array $manifest, $uid, array $options = array())
             $result = importerAnnouncementResult('posted', isset($entry['url']) ? $entry['url'] : '', '');
             $result['format'] = isset($entry['format']) ? $entry['format'] : 'text';
             if (!empty($entry['media_error'])) {
-                $result['reason'] = '画像を送れなかったため、URL 付きの文だけで告知しました（' . $entry['media_error'] . '）。';
+                $result['reason'] = ($imagePost['reply_text'] === '' ? '画像を送れなかったため、文だけで告知しました（' : '画像を送れなかったため、URL 付きの文だけで告知しました（') . $entry['media_error'] . '）。';
             } elseif (isset($entry['reply_state'])) {
                 $result['reply_state'] = $entry['reply_state'];
                 $result['reply_url'] = isset($entry['reply_url']) ? $entry['reply_url'] : '';
-                if ($entry['reply_state'] !== 'posted') {
+                if (!in_array($entry['reply_state'], array('posted', 'none'), true)) {
                     $result['reason'] = '画像付きの投稿はできましたが、記事の URL の返信は' . ($entry['reply_state'] === 'uncertain' ? '結果不明' : '失敗')
                         . 'です（' . (isset($entry['reply_error']) ? $entry['reply_error'] : '') . '）。X で確かめ、無ければ次の文をその投稿への返信として手で投稿してください: ' . $imagePost['reply_text'];
                 }
