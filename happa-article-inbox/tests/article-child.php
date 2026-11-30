@@ -73,6 +73,22 @@ expect(importerVerifySavedArticle($replace, $before, array('introtext' => '<p>�
 expect(importerVerifySavedArticle($replace, $before, array('introtext' => '<p>樹海</p>', 'bodytext' => '<p>樹海</p>', 'image_count' => 1) + $before) !== null, 'A changed image count fails.');
 echo "PASS replace_text edits are applied and verified.\n";
 
+// Updates keep the article's counters; add_hits restores lost views; a lowered view count fails.
+$row = array('hits' => 142, 'comments' => 2, 'trackbacks' => 0, 'numemails' => 1, 'featured' => 0, 'commentcode' => 0, 'trackbackcode' => -1, 'statuscode' => 0, 'structured_data_type' => 'BlogPosting', 'cache_time' => 0);
+$merged = importerMergeExistingCounters(array('sid' => 's', 'featured' => 1), $row, 0);
+expect($merged['hits'] === 142 && $merged['story_hits'] === 142 && $merged['comments'] === 2 && $merged['story_emails'] === 1 && $merged['trackbackcode'] === -1 && $merged['structured_data_type'] === 'BlogPosting', 'Counters must be kept: ' . json_encode($merged));
+expect($merged['featured'] === 1, 'A value the importer sends is not overwritten.');
+$merged = importerMergeExistingCounters(array(), array('hits' => 0) + $row, 142);
+expect($merged['hits'] === 142, 'add_hits is added to the current views.');
+$before = array('exists' => true, 'draft_flag' => 0, 'introtext' => '<p>樹海</p>', 'bodytext' => '', 'tid' => 'Blog_ja', 'image_count' => 0, 'hits' => 10);
+$hitsOnly = array('sid' => 's_ja', 'topic' => 'Blog_ja', 'publish' => true, 'update_existing' => true, 'preserve_existing_content' => true, 'add_hits' => 5, 'images' => array());
+expect(importerVerifySavedArticle($hitsOnly, $before, array('hits' => 15) + $before) === null, 'Restored views verify.');
+expect(importerVerifySavedArticle($hitsOnly, $before, array('hits' => 0) + $before) !== null, 'A reset view count fails.');
+list($intro, $body) = importerApplyContentOnlyEdit($hitsOnly, '<p>x</p>', '');
+expect($intro === '<p>x</p>' && $body === '', 'add_hits alone leaves the text unchanged.');
+importerRequireFilterKeepsContent('s_ja', '<h2>x</h2>', '');
+echo "PASS updates keep counters and add_hits restores views.\n";
+
 // Staged image copies are removed, also when the list is empty or a file is gone.
 $tmp = tempnam(sys_get_temp_dir(), 'happa-import-work-');
 importerRemoveFiles(array($tmp, '', $tmp . '-missing'));

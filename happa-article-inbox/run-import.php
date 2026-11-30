@@ -211,10 +211,14 @@ function validateManifest($packagePath)
         if (isset($article['preserve_existing_content']) && !is_bool($article['preserve_existing_content'])) {
             throw new RuntimeException('preserve_existing_content must be true or false.');
         }
+        if (array_key_exists('add_hits', $article)
+            && (empty($article['update_existing']) || !is_int($article['add_hits']) || $article['add_hits'] < 1 || $article['add_hits'] > 1000000)) {
+            throw new RuntimeException('add_hits must be an integer from 1 to 1000000 and requires update_existing=true.');
+        }
         if ($preserveExistingContent) {
             $hasRemoval = isset($article['remove_bodytext_html']) && is_string($article['remove_bodytext_html']) && trim($article['remove_bodytext_html']) !== '';
-            if (empty($article['update_existing']) || (!$hasRemoval && !array_key_exists('replace_text', $article))) {
-                throw new RuntimeException('preserve_existing_content requires update_existing=true and a non-empty remove_bodytext_html value or replace_text.');
+            if (empty($article['update_existing']) || (!$hasRemoval && !array_key_exists('replace_text', $article) && !array_key_exists('add_hits', $article))) {
+                throw new RuntimeException('preserve_existing_content requires update_existing=true and a non-empty remove_bodytext_html value, replace_text or add_hits.');
             }
             if (array_key_exists('remove_bodytext_html', $article) && !$hasRemoval) {
                 throw new RuntimeException('remove_bodytext_html must be a non-empty string.');
@@ -414,7 +418,9 @@ function preflightArticle($article, $packagePath, $uid)
     if ($preserveExistingContent) {
         $storyResult = DB_query("SELECT introtext, bodytext FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'");
         $story = DB_fetchArray($storyResult);
-        importerApplyContentOnlyEdit($article, (string) $story['introtext'], (string) $story['bodytext']);
+        list($intro, $body) = importerApplyContentOnlyEdit($article, (string) $story['introtext'], (string) $story['bodytext']);
+        importerRequireFilterKeepsContent($article['sid'], $intro, $body);
+        unset($intro, $body);
         $images = array();
     } else {
         list($intro, $body, $images) = prepareArticleContent($article, $packagePath, $article['sid']);
@@ -514,6 +520,7 @@ function publishArticleThroughGeeklog($article, $packagePath, $uid)
             throw new RuntimeException('The existing article disappeared before its content-only update: ' . $sid);
         }
         list($intro, $body) = importerApplyContentOnlyEdit($article, (string) $story['introtext'], (string) $story['bodytext']);
+        importerRequireFilterKeepsContent($sid, $intro, $body);
         // A content-only edit keeps the article's publication date and meta tags (2026-11-30): without
         // them the save would re-date the article to now and clear its description.
         if (!isset($article['publish_at']) && !empty($story['date'])) {
@@ -609,6 +616,9 @@ function publishArticleThroughGeeklog($article, $packagePath, $uid)
     );
     if ($updateExisting) {
         $args['old_sid'] = $sid;
+        // Geeklog sets every counter and setting the form does not send to 0, so an update passes
+        // the article's current values (2026-11-30: content-only saves had reset the view counts).
+        $args = importerKeepExistingCounters($args, $sid, isset($article['add_hits']) ? $article['add_hits'] : 0);
     }
     if (!empty($_CONF['meta_tags'])) {
         $args['meta_description'] = isset($article['meta_description']) ? $article['meta_description'] : '';
@@ -732,16 +742,64 @@ function importerReadArticleState($sid)
 {
     global $_TABLES;
     $safeSid = DB_escapeString($sid);
-    $story = DB_fetchArray(DB_query("SELECT draft_flag, introtext, bodytext FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'"));
+    $story = DB_fetchArray(DB_query("SELECT draft_flag, introtext, bodytext, hits FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'"));
     $topic = DB_fetchArray(DB_query("SELECT tid FROM {$_TABLES['topic_assignments']} WHERE type = 'article' AND id = '{$safeSid}' AND tdefault = 1"));
     return array(
         'exists' => (bool) $story,
         'draft_flag' => $story ? (int) $story['draft_flag'] : null,
         'introtext' => $story ? (string) $story['introtext'] : '',
         'bodytext' => $story ? (string) $story['bodytext'] : '',
+        'hits' => $story ? (int) $story['hits'] : 0,
         'tid' => $topic ? (string) $topic['tid'] : '',
         'image_count' => $story ? (int) DB_count($_TABLES['article_images'], 'ai_sid', $sid) : 0,
     );
+}
+
+/**
+ * Returns the save arguments with the existing article's counters and settings that Geeklog's
+ * article form would otherwise reset to 0 (views, comments, trackbacks, e-mails, featured, comment
+ * and trackback modes, status, structured data type, cache time). add_hits restores lost views.
+ */
+function importerKeepExistingCounters(array $args, $sid, $addHits)
+{
+    global $_TABLES;
+    $row = DB_fetchArray(DB_query("SELECT hits, comments, trackbacks, numemails, featured, commentcode, trackbackcode, statuscode, structured_data_type, cache_time FROM {$_TABLES['stories']} WHERE sid = '" . DB_escapeString($sid) . "'"));
+    if (!$row) {
+        throw new RuntimeException('The existing article disappeared before its update: ' . $sid);
+    }
+    return importerMergeExistingCounters($args, $row, $addHits);
+}
+
+function importerMergeExistingCounters(array $args, array $row, $addHits)
+{
+    $map = array('hits' => 'hits', 'comments' => 'comments', 'trackbacks' => 'trackbacks', 'story_emails' => 'numemails',
+        'featured' => 'featured', 'commentcode' => 'commentcode', 'trackbackcode' => 'trackbackcode',
+        'statuscode' => 'statuscode', 'structured_data_type' => 'structured_data_type', 'cache_time' => 'cache_time');
+    foreach ($map as $argKey => $column) {
+        if (!array_key_exists($argKey, $args) && isset($row[$column])) {
+            $args[$argKey] = $column === 'structured_data_type' ? (string) $row[$column] : (int) $row[$column];
+        }
+    }
+    $args['story_hits'] = $args['hits'] = (isset($args['hits']) ? (int) $args['hits'] : 0) + (int) $addHits;
+    return $args;
+}
+
+/**
+ * A content-only edit must not lose markup: Geeklog filters the text with the importer account's
+ * HTML permissions when it saves, so an article written by an administrator (for example with h2,
+ * figure or img) would lose those tags. The edit is refused before the save when the filter would
+ * change the text (2026-11-30, devblog-035).
+ */
+function importerRequireFilterKeepsContent($sid, $intro, $body)
+{
+    if (!class_exists('GLText') || !defined('GLTEXT_LATEST_VERSION')) {
+        return;
+    }
+    foreach (array('introtext' => $intro, 'bodytext' => $body) as $field => $text) {
+        if ($text !== '' && GLText::applyHTMLFilter($text, 'html', 'story.edit', GLTEXT_LATEST_VERSION) !== $text) {
+            throw new RuntimeException('Content-only update refused: saving ' . $sid . ' would let the HTML filter change its ' . $field . ' (tags this account may not save). Edit it in the Geeklog editor instead.');
+        }
+    }
 }
 
 /** replace_text (content-only edits, 2026-11-30): 1-20 pairs of a non-empty exact "find" and its "replace". */
@@ -796,6 +854,10 @@ function importerVerifySavedArticle($article, $before, $after)
     $expectedDraft = !empty($article['publish']) ? 0 : 1;
     if ($after['draft_flag'] !== $expectedDraft) {
         return 'the saved draft flag is ' . $after['draft_flag'] . ', expected ' . $expectedDraft;
+    }
+    if (!empty($article['update_existing']) && isset($before['hits'], $after['hits'])
+        && $after['hits'] < $before['hits'] + (isset($article['add_hits']) ? $article['add_hits'] : 0)) {
+        return 'the update lowered the view count from ' . $before['hits'] . ' to ' . $after['hits'];
     }
     if (!empty($article['preserve_existing_content'])) {
         if (isset($article['remove_bodytext_html']) && strpos($after['bodytext'], $article['remove_bodytext_html']) !== false) {
