@@ -55,3 +55,11 @@ X などで記事の URL を共有した時のカード画像（`og:image`・`tw
 
 設定画面を開いたあとにウィンドウの幅が変わると、タブが「More..」へ移らずに消えた（「その他」の「HTMLフィルター」以降、「More..」自体も）。タブの数を `find('li')` で数えていて「More..」の一覧の項目まで数えていたこと、「More..」を外すときに常に 2 番目のタブを外していたこと、途中へ戻すタブを `newItem.before(...)`（外れた要素への挿入で何も起きない）で入れていたことが原因。タブ見出し（`#tabs > ul > li`）だけで数え、外す位置・戻す位置を直し、戻すタブは元の並び（パネルの順）で末尾へ足す。戻すときにパネルの中身を保存時の HTML で上書きしない（未保存の入力が消えないように）。変更前のファイルはこのファイルの最初のコミットと同じ。
 `admin/configuration.php` がこのファイルを 2 回（`?v=` 付きと無し）読むため、タブの処理が 2 組動いて「More..」の一覧が空になり、幅の変化でタブを二重に外していた。最初に読まれた 1 組だけが画面を準備するようにした（`window.happaConfigurationTabsReady`）。
+
+## 記事の検索用の題名・説明文・構造化データ（2026-11-30）
+
+`article.php` と `layout/denim_three/functions.php`。記事の `<title>` と `og:title` は、題名が「DEVELOPMENT PLAN #n — 主題」「DEVELOPMENT SNAPSHOT #n — 主題」の時に
+「主題｜Ashwind Chronicle 開発構想 #n」（英語は「主題 | Ashwind Chronicle Dev Plan #n」、SNAPSHOT は開発記録・Devlog）にする（`happa_articleSearchTitle`）。
+Geeklog で題名と別のページタイトルを付けた記事はそのまま。ページ上の見出しは変えない。説明文（`description`・`og:description`）は、Geeklog の説明文が空の時、
+導入文から構想記事の断り書き・画像の説明文（`<em>` だけの段落）・画像タグを除いた冒頭（日本語 110 字、英語 155 字）にする（`happa_articleSearchDescription`）。
+記事に `BlogPosting`、トップに `VideoGame`（無料配布）の JSON-LD を出す。
