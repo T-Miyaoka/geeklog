@@ -165,7 +165,7 @@ function validateManifest($packagePath)
         }
         $preserveExistingContent = isset($article['preserve_existing_content']) && $article['preserve_existing_content'] === true;
         $requiredFields = $preserveExistingContent
-            ? array('sid', 'title', 'topic', 'language', 'remove_bodytext_html')
+            ? array('sid', 'title', 'topic', 'language')
             : array('sid', 'title', 'topic', 'language', 'introtext', 'bodytext');
         foreach ($requiredFields as $required) {
             if (!isset($article[$required]) || !is_string($article[$required]) || trim($article[$required]) === '') {
@@ -211,8 +211,19 @@ function validateManifest($packagePath)
         if (isset($article['preserve_existing_content']) && !is_bool($article['preserve_existing_content'])) {
             throw new RuntimeException('preserve_existing_content must be true or false.');
         }
-        if ($preserveExistingContent && (empty($article['update_existing']) || !is_string($article['remove_bodytext_html']) || trim($article['remove_bodytext_html']) === '')) {
-            throw new RuntimeException('preserve_existing_content requires update_existing=true and a non-empty remove_bodytext_html value.');
+        if ($preserveExistingContent) {
+            $hasRemoval = isset($article['remove_bodytext_html']) && is_string($article['remove_bodytext_html']) && trim($article['remove_bodytext_html']) !== '';
+            if (empty($article['update_existing']) || (!$hasRemoval && !array_key_exists('replace_text', $article))) {
+                throw new RuntimeException('preserve_existing_content requires update_existing=true and a non-empty remove_bodytext_html value or replace_text.');
+            }
+            if (array_key_exists('remove_bodytext_html', $article) && !$hasRemoval) {
+                throw new RuntimeException('remove_bodytext_html must be a non-empty string.');
+            }
+            if (array_key_exists('replace_text', $article)) {
+                importerValidateReplaceText($article['replace_text']);
+            }
+        } elseif (array_key_exists('replace_text', $article)) {
+            throw new RuntimeException('replace_text requires preserve_existing_content=true.');
         }
         if (isset($article['publish_at']) && (!is_string($article['publish_at']) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $article['publish_at']))) {
             throw new RuntimeException('publish_at must use YYYY-MM-DD HH:MM:SS local server time.');
@@ -401,12 +412,9 @@ function preflightArticle($article, $packagePath, $uid)
         throw new RuntimeException('update_existing is limited to articles without registered images; refusing to replace or renumber existing attachments: ' . $article['sid']);
     }
     if ($preserveExistingContent) {
-        $storyResult = DB_query("SELECT bodytext FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'");
+        $storyResult = DB_query("SELECT introtext, bodytext FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'");
         $story = DB_fetchArray($storyResult);
-        $needleCount = substr_count($story['bodytext'], $article['remove_bodytext_html']);
-        if ($needleCount !== 1) {
-            throw new RuntimeException('Content-only update requires the exact target HTML to occur once in the existing article body; found ' . $needleCount . ' occurrences.');
-        }
+        importerApplyContentOnlyEdit($article, (string) $story['introtext'], (string) $story['bodytext']);
         $images = array();
     } else {
         list($intro, $body, $images) = prepareArticleContent($article, $packagePath, $article['sid']);
@@ -500,17 +508,22 @@ function publishArticleThroughGeeklog($article, $packagePath, $uid)
     $existingImageCount = $existing ? DB_count($_TABLES['article_images'], 'ai_sid', $sid) : 0;
     if ($preserveExistingContent) {
         $safeSid = DB_escapeString($sid);
-        $storyResult = DB_query("SELECT introtext, bodytext FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'");
+        $storyResult = DB_query("SELECT introtext, bodytext, date, meta_description, meta_keywords FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'");
         $story = DB_fetchArray($storyResult);
         if (!$story) {
             throw new RuntimeException('The existing article disappeared before its content-only update: ' . $sid);
         }
-        $needleCount = substr_count($story['bodytext'], $article['remove_bodytext_html']);
-        if ($needleCount !== 1) {
-            throw new RuntimeException('Content-only update requires the exact target HTML to occur once in the existing article body; found ' . $needleCount . ' occurrences.');
+        list($intro, $body) = importerApplyContentOnlyEdit($article, (string) $story['introtext'], (string) $story['bodytext']);
+        // A content-only edit keeps the article's publication date and meta tags (2026-11-30): without
+        // them the save would re-date the article to now and clear its description.
+        if (!isset($article['publish_at']) && !empty($story['date'])) {
+            $article['publish_at'] = substr((string) $story['date'], 0, 19);
         }
-        $intro = $story['introtext'];
-        $body = str_replace($article['remove_bodytext_html'], '', $story['bodytext']);
+        foreach (array('meta_description', 'meta_keywords') as $metaField) {
+            if (!isset($article[$metaField]) && isset($story[$metaField])) {
+                $article[$metaField] = (string) $story[$metaField];
+            }
+        }
         $images = array();
     } else {
         list($intro, $body, $images) = prepareArticleContent($article, $packagePath, $sid);
@@ -715,15 +728,56 @@ function importerReadArticleState($sid)
 {
     global $_TABLES;
     $safeSid = DB_escapeString($sid);
-    $story = DB_fetchArray(DB_query("SELECT draft_flag, bodytext FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'"));
+    $story = DB_fetchArray(DB_query("SELECT draft_flag, introtext, bodytext FROM {$_TABLES['stories']} WHERE sid = '{$safeSid}'"));
     $topic = DB_fetchArray(DB_query("SELECT tid FROM {$_TABLES['topic_assignments']} WHERE type = 'article' AND id = '{$safeSid}' AND tdefault = 1"));
     return array(
         'exists' => (bool) $story,
         'draft_flag' => $story ? (int) $story['draft_flag'] : null,
+        'introtext' => $story ? (string) $story['introtext'] : '',
         'bodytext' => $story ? (string) $story['bodytext'] : '',
         'tid' => $topic ? (string) $topic['tid'] : '',
         'image_count' => $story ? (int) DB_count($_TABLES['article_images'], 'ai_sid', $sid) : 0,
     );
+}
+
+/** replace_text (content-only edits, 2026-11-30): 1-20 pairs of a non-empty exact "find" and its "replace". */
+function importerValidateReplaceText($pairs)
+{
+    if (!isListArray($pairs) || count($pairs) < 1 || count($pairs) > 20) {
+        throw new RuntimeException('replace_text must list 1 to 20 {find, replace} pairs.');
+    }
+    foreach ($pairs as $pair) {
+        if (!is_array($pair) || isListArray($pair) || array_diff(array_keys($pair), array('find', 'replace'))
+            || !isset($pair['find'], $pair['replace']) || !is_string($pair['find']) || !is_string($pair['replace'])
+            || $pair['find'] === '' || strlen($pair['find']) > 2000 || strlen($pair['replace']) > 2000) {
+            throw new RuntimeException('Each replace_text entry must be {"find": non-empty text, "replace": text}.');
+        }
+    }
+}
+
+/**
+ * The content-only edit of an existing article: removes remove_bodytext_html (exactly once in the
+ * body) and replaces every occurrence of each replace_text "find" in the intro and body (each must
+ * occur at least once). Returns the new intro and body; throws before any save when a target is missing.
+ */
+function importerApplyContentOnlyEdit(array $article, $intro, $body)
+{
+    if (isset($article['remove_bodytext_html'])) {
+        $needleCount = substr_count($body, $article['remove_bodytext_html']);
+        if ($needleCount !== 1) {
+            throw new RuntimeException('Content-only update requires the exact target HTML to occur once in the existing article body; found ' . $needleCount . ' occurrences.');
+        }
+        $body = str_replace($article['remove_bodytext_html'], '', $body);
+    }
+    foreach (isset($article['replace_text']) ? $article['replace_text'] : array() as $pair) {
+        $count = substr_count($intro, $pair['find']) + substr_count($body, $pair['find']);
+        if ($count < 1) {
+            throw new RuntimeException('Content-only update: replace_text target not found in the existing article: ' . importerShortText($pair['find']));
+        }
+        $intro = str_replace($pair['find'], $pair['replace'], $intro);
+        $body = str_replace($pair['find'], $pair['replace'], $body);
+    }
+    return array($intro, $body);
 }
 
 /** Returns null when the saved article matches the package, otherwise the reason. */
@@ -740,8 +794,13 @@ function importerVerifySavedArticle($article, $before, $after)
         return 'the saved draft flag is ' . $after['draft_flag'] . ', expected ' . $expectedDraft;
     }
     if (!empty($article['preserve_existing_content'])) {
-        if (strpos($after['bodytext'], $article['remove_bodytext_html']) !== false) {
+        if (isset($article['remove_bodytext_html']) && strpos($after['bodytext'], $article['remove_bodytext_html']) !== false) {
             return 'the content-only update left the target text in the article body';
+        }
+        foreach (isset($article['replace_text']) ? $article['replace_text'] : array() as $pair) {
+            if (strpos($pair['replace'], $pair['find']) === false && strpos($after['introtext'] . "\n" . $after['bodytext'], $pair['find']) !== false) {
+                return 'the content-only update left replaced text in the article: ' . importerShortText($pair['find']);
+            }
         }
         if ($after['image_count'] !== $before['image_count']) {
             return 'the content-only update changed the registered image count';
