@@ -64,6 +64,11 @@ class Text
         if (self::weight($text) > 280) {
             throw new \RuntimeException('画像付きの投稿の本文が280文字の上限を超えています。短くしてください。');
         }
+        // An empty reply text is the no-link announcement (2026-11-30): only the image post is sent.
+        if ($replyText === '') {
+            if (count($articles) < 1 || count($articles) > 2) { throw new \RuntimeException('異なる記事を1件または2件選択してください。'); }
+            return;
+        }
         try { self::validate($replyText, $articles); }
         catch (\RuntimeException $error) { throw new \RuntimeException('記事のURLを入れる返信: ' . $error->getMessage()); }
     }
@@ -559,7 +564,8 @@ class Publisher
     public function publishImageAnnouncement(array $articles, $text, array $images, $replyText, $fallbackText, $uid, Client $client)
     {
         Text::validateImagePost($text, $replyText, $articles);
-        Text::validate($fallbackText, $articles);
+        // Without a reply the announcement carries no link, and so does its fallback (the text alone).
+        if ($replyText === '') { $fallbackText = $text; } else { Text::validate($fallbackText, $articles); }
         if (count($images) < 1 || count($images) > 4) { throw new \RuntimeException('画像は1〜4枚にしてください。'); }
         foreach ($images as $bytes) { Text::imageBytes($bytes); }
         return $this->store->locked(function () use ($articles, $text, $images, $replyText, $fallbackText, $uid, $client) {
@@ -576,7 +582,7 @@ class Publisher
             $key = bin2hex(random_bytes(16));
             $history[$key] = array('sids' => $sids, 'text' => $text, 'uid' => (int) $uid,
                 'username' => $user['username'], 'user_id' => $user['id'], 'state' => 'sending', 'at' => gmdate('c'), 'url' => '',
-                'format' => 'image', 'reply_text' => $replyText, 'reply_state' => 'pending');
+                'format' => 'image', 'reply_text' => $replyText, 'reply_state' => $replyText === '' ? 'none' : 'pending');
             $this->store->write('history', $history);
             $mediaIds = array();
             $mediaError = '';
@@ -604,7 +610,7 @@ class Publisher
                 throw new \RuntimeException($error->getMessage() . ($error->uncertain ? ' 投稿履歴からXの公開状態を確認してください。再送は停止しました。' : ''));
             }
             $this->store->write('history', $history);
-            if ($mediaError !== '') { return $history[$key]; }
+            if ($mediaError !== '' || $replyText === '') { return $history[$key]; }
             try {
                 $reply = $client->publishReply($post['id'], $replyText);
                 $history[$key]['reply_state'] = 'posted';
