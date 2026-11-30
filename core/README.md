@@ -12,6 +12,7 @@ Geeklog 2.2.2 本体のファイルのうち、Happa サイトで変更してい
 | `public_html/layout/denim_three/index.thtml` | `public_html/layout/denim_three/index.thtml` | `<head>` 先頭で GA4 のタグ `happa-analytics.js` を読む |
 | `public_html/web.config` | `public_html/web.config` | IIS の書き換え規則と応答ヘッダー（CSP など）。2026-11-02 に CSP の `connect-src` へ GA4 の送信先を追加（下記） |
 | `public_html/javascript/happa-analytics.js` | `public_html/javascript/happa-analytics.js` | Happa 独自のファイル。GA4 のタグ（下記） |
+| `public_html/javascript/admin.configuration-20260816-v5.js` | `public_html/javascript/admin.configuration-20260816-v5.js` | 管理画面「コンフィギュレーション」の JS（2026-08-16 に Happa で手を入れた版。`admin/configuration.php` が読む）。2026-11-30 にタブのあふれ処理を修正（下記） |
 
 ## 空のトピック一覧の noindex（2026-10-26）
 
@@ -48,3 +49,8 @@ X などで記事の URL を共有した時のカード画像（`og:image`・`tw
 記事取り込み（`happa-article-inbox`）が置く `images/articles/<sid>_1.<拡張子>` を使い、`og:image:width`・`og:image:height` は実際の画像の大きさにする。
 画像が無い・300×157 未満の記事は従来の共通画像のまま。テストはリポジトリのルートから `php -n core/tests/share-image.php`。
 変更前のファイルはサーバーの `backups/share-image-20261122/`。
+
+
+## 設定画面のタブが消える不具合（admin.configuration-20260816-v5.js、2026-11-30）
+
+設定画面を開いたあとにウィンドウの幅が変わると、タブが「More..」へ移らずに消えた（「その他」の「HTMLフィルター」以降、「More..」自体も）。タブの数を `find('li')` で数えていて「More..」の一覧の項目まで数えていたこと、「More..」を外すときに常に 2 番目のタブを外していたこと、途中へ戻すタブを `newItem.before(...)`（外れた要素への挿入で何も起きない）で入れていたことが原因。タブ見出し（`#tabs > ul > li`）だけで数え、外す位置・戻す位置を直し、戻すタブは元の並び（パネルの順）で末尾へ足す。戻すときにパネルの中身を保存時の HTML で上書きしない（未保存の入力が消えないように）。変更前のファイルはこのファイルの最初のコミットと同じ。

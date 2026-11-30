@@ -35,24 +35,33 @@ geeklog = geeklog || {};
 // tabs.select(), tabs.show() methods and select event are removed.
 geeklog.admin = {
     configuration: {
+        // Only the tab headers count (2026-11-30): find('li') also counted the
+        // items of the "More.." drop-down list, so tabs were removed at wrong
+        // positions and lost when the window was resized.
+        getTabItems: function (tabs) {
+            return $(tabs).children('ul').first().children('li');
+        },
+
         getTabLength: function (tabs) {
-            return $(tabs).find('li').length;
+            return this.getTabItems(tabs).length;
         },
 
         addTab: function (tabs, url, text, index) {
             var newItem = $('<li><a href="' + url + '">' + text + '</a></li>');
+            var items = this.getTabItems(tabs);
 
-            if (index <= this.getTabLength(tabs) - 1) {
-                newItem.before($(tabs).find('li').eq(index));
+            if (index < items.length) {
+                // insertBefore: newItem.before() on a detached item inserted nothing
+                newItem.insertBefore(items.eq(index));
             } else {
-                newItem.insertAfter($(tabs).find('li').last());
+                newItem.appendTo($(tabs).children('ul').first());
             }
 
             tabs.tabs('refresh');
         },
 
         removeTab: function (tabs, index) {
-            $(tabs).find('li').eq(index).remove();
+            this.getTabItems(tabs).eq(index).remove();
             tabs.tabs('refresh');
         }
     }
@@ -693,14 +702,14 @@ $(function() {
 
             // remove tabs after the dropdown
             for ( var i = tabsLength-1; i >= idxAfter; i-- ) {
-                var currenTab = $('li:eq('+i+') a', tabs);
+                var currenTab = geeklog.admin.configuration.getTabItems(tabs).eq(i).children('a');
 
                 if ( currenTab.length ) {
                     var currenTabHref = currenTab.attr('href');
 
                     // when there's a dropdown
                     if ( currenTabHref == '#tab-dropdown' ) {
-                        geeklog.admin.configuration.removeTab(tabs, 1);
+                        geeklog.admin.configuration.removeTab(tabs, i);
                     } else {
                         var currenTabContent = $( currenTabHref );
 
@@ -718,9 +727,9 @@ $(function() {
                 geeklog.admin.configuration.removeTab(tabs, geeklog.admin.configuration.getTabLength(tabs) - 1);
             }
 
-            for ( tab in hiddenTabs ) {
-                dropDown = '<li><a href="' + tab + '">' +
-                            hiddenTabs[tab]['tab_title'] + '</a></li>' + dropDown;
+            $.each(hiddenTabsInPanelOrder(), function (index, tab) {
+                dropDown += '<li><a href="' + tab + '">' +
+                            hiddenTabs[tab]['tab_title'] + '</a></li>';
 
                 var tabs_content = '<div id="' + tab.substr(1) + '" ' +
                                    'class="ui-tabs-panel ui-widget-content ' +
@@ -732,7 +741,7 @@ $(function() {
                 if ( !$(tab).length ) {
                     tabs.append( tabs_content );
                 }
-            }
+            });
 
             if ( dropDown.length ) {
                 dropDown = '<ul id="tabs-dropdown" class="ui-widget-content">' +
@@ -745,18 +754,40 @@ $(function() {
         dropDownTabIdx  = idxAfter;
     }
 
-    function reinitDropDownTab() {
-        var tabsLength = geeklog.admin.configuration.getTabLength(tabs);
+    // Hidden tabs in the order of their panels, which is the original tab order.
+    function hiddenTabsInPanelOrder() {
+        var ordered = [];
 
+        tabs.children('div[id]').each(function () {
+            var href = '#' + this.id;
+
+            if ( hiddenTabs.hasOwnProperty(href) ) {
+                ordered.push(href);
+            }
+        });
+        for ( var href in hiddenTabs ) {
+            if ( $.inArray(href, ordered) === -1 ) {
+                ordered.push(href);
+            }
+        }
+
+        return ordered;
+    }
+
+    function reinitDropDownTab() {
         if ( dropDownShown ) {
-            geeklog.admin.configuration.removeTab(tabs, tabsLength - 1);
+            geeklog.admin.configuration.getTabItems(tabs).has('a[href="#tab-dropdown"]').remove();
+            tabs.tabs('refresh');
             dropDownShown = false;
         }
 
-        for ( tab in hiddenTabs ) {
-            geeklog.admin.configuration.addTab(tabs, tab, hiddenTabs[tab]['tab_title'], tabsLength - 1);
-            $( tab ).html( hiddenTabs[tab]['tab_content'] );
-        }
+        // The panels stay in the page while their tabs are hidden, so the tabs
+        // are added back at the end in their original order; the panel content
+        // (with any unsaved input) is kept.
+        $.each(hiddenTabsInPanelOrder(), function (index, tab) {
+            geeklog.admin.configuration.addTab(tabs, tab, hiddenTabs[tab]['tab_title'],
+                geeklog.admin.configuration.getTabLength(tabs));
+        });
         hiddenTabs = {}
     }
 
