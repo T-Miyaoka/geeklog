@@ -1083,8 +1083,20 @@ function importerRefreshSitemap($reason)
     }
     $command[] = '-f';
     $command[] = $script;
+    // The rebuild has ended without any SITEMAP_ line since 2026-11-02: log its start, and log
+    // from a shutdown function if this process ends (fatal error, time limit) before the result.
+    importerLog('SITEMAP_STARTED (' . $reason . '): ' . basename(PHP_BINARY) . ' ' . (count($command) > 3 ? '-c ' . basename($command[2]) . ' ' : '') . '-f ' . basename($script) . '; max_execution_time=' . ini_get('max_execution_time') . '.');
+    $finished = false;
+    register_shutdown_function(function () use (&$finished, $reason) {
+        if ($finished) {
+            return;
+        }
+        $last = error_get_last();
+        importerLog('SITEMAP_ABORTED (' . $reason . '): the importer ended during the sitemap rebuild' . ($last ? '; last error: ' . importerShortText($last['message']) . ' at ' . basename((string) $last['file']) . ':' . (int) $last['line'] : '') . '.');
+    });
     try {
         $run = importerRunProcess($command, $root, 120);
+        $finished = true;
         $output = importerShortText(trim($run['stdout'] . ' ' . $run['stderr']));
         if ($run['timed_out']) {
             importerLog('SITEMAP_FAILED (' . $reason . '): the sitemap builder timed out.');
@@ -1094,6 +1106,7 @@ function importerRefreshSitemap($reason)
             importerLog('SITEMAP_REFRESHED (' . $reason . '): ' . $output);
         }
     } catch (Throwable $error) {
+        $finished = true;
         importerLog('SITEMAP_FAILED (' . $reason . '): ' . $error->getMessage());
     }
 }
