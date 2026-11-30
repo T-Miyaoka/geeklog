@@ -522,6 +522,10 @@ function publishArticleThroughGeeklog($article, $packagePath, $uid)
         foreach (array('meta_description', 'meta_keywords') as $metaField) {
             if (!isset($article[$metaField]) && isset($story[$metaField])) {
                 $article[$metaField] = (string) $story[$metaField];
+                // A kept description gets the same text replacements as the intro and body.
+                foreach (isset($article['replace_text']) ? $article['replace_text'] : array() as $pair) {
+                    $article[$metaField] = str_replace($pair['find'], $pair['replace'], $article[$metaField]);
+                }
             }
         }
         $images = array();
