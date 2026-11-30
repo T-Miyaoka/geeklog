@@ -1039,6 +1039,25 @@ function importerAnnounceAndLog(array $manifest, $uid, $packageName, $packagePat
     return $result;
 }
 
+/**
+ * After an import the sitemap is not rebuilt in this process (2026-11-30). From 2026-11-02 the
+ * rebuild started here, after the Geeklog login, ended without any result line, while the same
+ * builder started from a fresh importer run (queue empty, "rebuild-requested") succeeds. So the
+ * import only places the documented request file; the next five-minute run rebuilds the sitemap.
+ */
+function importerRequestSitemapRebuild()
+{
+    $root = importerSitemapRoot();
+    if (!is_file($root . '/build-sitemap.php')) {
+        return;
+    }
+    if (@file_put_contents($root . '/rebuild-requested', date('c') . ' imported' . PHP_EOL) === false) {
+        importerLog('SITEMAP_REQUEST_FAILED: could not write happa-sitemap/rebuild-requested.');
+        return;
+    }
+    importerLog('SITEMAP_REQUESTED: the next run rebuilds the sitemap.');
+}
+
 /** The sitemap builder beside the importer (<site>\happa-sitemap); see happa-sitemap/README.md. */
 function importerSitemapRoot()
 {
@@ -1215,7 +1234,7 @@ function main()
         file_put_contents($processingPath . '/import-result.json', json_encode($importResult, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         movePackage($processingPath, uniqueDestination(HAPPA_IMPORT_ROOT . '/inbox/done', $packageName));
         importerLog('Imported package ' . $packageName . '; articles=' . count($successes) . '; published=' . count(array_filter($successes, function ($item) { return $item['publish']; })) . '.');
-        importerRefreshSitemap('imported');
+        importerRequestSitemapRebuild();
     } catch (Throwable $error) {
         $safeMessage = $error->getMessage();
         @file_put_contents($processingPath . '/import-error.txt', $safeMessage . PHP_EOL . 'Completed before failure: ' . json_encode($successes, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
