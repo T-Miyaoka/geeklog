@@ -1,0 +1,49 @@
+.cp-shell { max-width: 1060px; margin: 24px auto 48px; padding: 0 20px; color: #273d37; font-size: 15px; line-height: 1.7; }
+.cp-shell, .cp-shell * { box-sizing: border-box; font-weight: 400; }
+.cp-header { border-left: 4px solid #357557; padding: 8px 24px; margin-bottom: 24px; }
+.cp-header h1 { font-size: 29px; line-height: 1.4; margin: 6px 0 12px; }
+.cp-kicker { letter-spacing: .12em; font-size: 12px; color: #5a786b; margin: 0; }
+.cp-header p { margin-bottom: 0; }
+.cp-nav { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-bottom: 24px; padding: 12px 0; border-bottom: 1px solid #cfdbd4; }
+.cp-shell a { color: #276547; text-decoration: underline; overflow-wrap: anywhere; }
+.cp-panel { padding: 24px 28px; border: 1px solid #d0ddd5; border-radius: 8px; background: #fff; margin-bottom: 24px; }
+.cp-panel h2 { font-size: 21px; line-height: 1.5; margin: 0 0 12px; color: #234f3b; }
+.cp-panel h3 { font-size: 18px; line-height: 1.5; margin: 0 0 8px; color: #234f3b; }
+.cp-panel p { margin: 8px 0 16px; }
+.cp-shell label { display: block; margin: 14px 0 6px; }
+.cp-shell input:not([type=hidden]):not([type=checkbox]), .cp-shell select, .cp-shell textarea { display: block; width: 100%; max-width: 100%; padding: 11px 12px; border: 1px solid #9db5a6; border-radius: 5px; background: #fcfdfb; color: #203b2e; font: inherit; }
+.cp-shell select { height: auto; min-height: 48px; text-overflow: ellipsis; }
+.cp-shell textarea { resize: vertical; }
+.cp-shell button { display: inline-block; white-space: normal; margin: 16px 12px 0 0; padding: 10px 20px; border: 1px solid #326b4d; border-radius: 5px; color: #fff; background: #326b4d; font: inherit; cursor: pointer; }
+.cp-shell .cp-secondary { color: #2e5d43; background: #f7faf7; }
+.cp-shell button:disabled { opacity: .55; cursor: not-allowed; }
+.cp-shell :focus-visible { outline: 3px solid #d5a943; outline-offset: 3px; }
+.cp-search { margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid #e2e9e4; }
+.cp-search div { display: flex; gap: 12px; align-items: stretch; }
+.cp-search button { flex: 0 0 auto; margin: 0; }
+.cp-hint, .cp-empty { font-size: 13px; color: #5d7066; }
+.cp-notice { padding: 16px 20px; margin-bottom: 24px; border: 1px solid #a2c7ad; border-radius: 6px; background: #edf8ee; }
+.cp-error { color: #852f28; border-color: #d9aaa3; background: #fff2ee; }
+.cp-confirm { border-color: #357557; border-left: 4px solid #357557; }
+.cp-preview { margin-top: 16px; padding: 20px; border: 1px solid #afc9ba; border-left: 4px solid #357557; border-radius: 6px; background: #f7faf7; }
+.cp-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: inherit; color: #203b2e; background: transparent; border: 0; padding: 0; }
+.cp-account { color: #35684d; font-size: 14px; }
+.cp-draft { border-top: 1px solid #dce6df; padding: 12px 0; }
+.cp-draft > summary { cursor: pointer; color: #234f3b; }
+.cp-draft-title { display: block; font-size: 17px; }
+.cp-target { margin: 16px 0 0 12px; padding: 12px 0 12px 16px; border-left: 2px solid #dce6df; overflow-wrap: anywhere; }
+.cp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+.cp-actions .cp-hint { margin-top: 16px; }
+.cp-manual { margin-top: 12px; padding-top: 4px; border-top: 1px dashed #dce6df; }
+.cp-delete { margin-top: 12px; }
+.cp-delete .cp-hint { margin-left: 4px; }
+.cp-badge { padding: 3px 10px; background: #eaf2eb; border-radius: 12px; color: #315e43; font-size: 13px; }
+.cp-state-unknown, .cp-state-sending { background: #fff2dc; color: #7a4a10; }
+.cp-state-failed { background: #fff2ee; color: #852f28; }
+.cp-state-none { background: #f1f3f2; color: #4d5c55; }
+.cp-checkbox { display: flex !important; align-items: flex-start; gap: 8px; }
+.cp-checkbox input { margin-top: 6px; }
+.cp-history { padding-left: 0; list-style: none; }
+.cp-history li { padding: 8px 0; border-top: 1px solid #e2e9e4; overflow-wrap: anywhere; }
+.cp-setting { padding: 12px 0 16px; border-top: 1px solid #dce6df; }
+@media (max-width: 600px) { .cp-shell { padding: 0 8px; margin-top: 16px; } .cp-panel { padding: 20px 16px; } .cp-header { padding-left: 16px; } .cp-header h1 { font-size: 25px; } .cp-search div { flex-wrap: wrap; } .cp-target { margin-left: 0; padding-left: 10px; } }
