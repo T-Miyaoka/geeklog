@@ -89,6 +89,12 @@ expect($intro === '<p>x</p>' && $body === '', 'add_hits alone leaves the text un
 importerRequireFilterKeepsContent('s_ja', '<h2>x</h2>', '');
 echo "PASS updates keep counters and add_hits restores views.\n";
 
+// IndexNow: only this site's https URLs, without duplicates, with the public key location.
+$payload = importerIndexNowPayload(array('https://www.happa.bz/article.php?story=a_ja', 'https://www.happa.bz/article.php?story=a_ja', 'https://evil.example/x', 'http://www.happa.bz/y', ' '), str_repeat('a', 32), 'https://www.happa.bz');
+expect($payload['host'] === 'www.happa.bz' && $payload['urlList'] === array('https://www.happa.bz/article.php?story=a_ja') && $payload['keyLocation'] === 'https://www.happa.bz/' . str_repeat('a', 32) . '.txt', 'IndexNow payload: ' . json_encode($payload));
+expect(importerIndexNowPayload(array('https://evil.example/x'), str_repeat('a', 32), 'https://www.happa.bz') === null, 'No URL of this site sends nothing.');
+echo "PASS IndexNow sends only this site's URLs.\n";
+
 // Staged image copies are removed, also when the list is empty or a file is gone.
 $tmp = tempnam(sys_get_temp_dir(), 'happa-import-work-');
 importerRemoveFiles(array($tmp, '', $tmp . '-missing'));

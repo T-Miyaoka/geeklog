@@ -265,6 +265,12 @@ if ($A['count'] > 0) {
         if (empty($pagetitle)) {
             $pagetitle = $article->DisplayElements('title');
         }
+        // Happa (2026-11-30): the subject first and the game name in the <title> (see functions.php).
+        $pagetitle = happa_articleSearchTitle(
+            $article->DisplayElements('title'),
+            (string) $article->DisplayElements('page_title'),
+            $article->getSid()
+        );
 
         $headercode = '';
         $permalink = COM_buildUrl($_CONF['site_url'] . '/article.php?story='
@@ -289,11 +295,12 @@ if ($A['count'] > 0) {
                 );
         }
 
-        $articleDescription = $article->DisplayElements('meta_description');
-        if (empty($articleDescription)) {
-            $articleDescription = trim(strip_tags($article->DisplayElements('introtext')));
-            $articleDescription = mb_substr($articleDescription, 0, 160, 'UTF-8');
-        }
+        // Happa (2026-11-30): the article's own opening text without the development-plan notice.
+        $articleDescription = happa_articleSearchDescription(
+            $article->DisplayElements('meta_description'),
+            $article->DisplayElements('introtext'),
+            $article->getSid()
+        );
         if ($_CONF['meta_tags'] <= 0) {
             $headercode .= LB . '<meta name="description" content="'
                 . htmlspecialchars($articleDescription, ENT_QUOTES, 'UTF-8') . '">';
@@ -315,6 +322,17 @@ if ($A['count'] > 0) {
             '',
             $articleImageWidth,
             $articleImageHeight
+        );
+        // Happa (2026-11-30): BlogPosting structured data.
+        $headercode .= happa_articleJsonLd(
+            $article->DisplayElements('title'),
+            $articleDescription,
+            $permalink,
+            $articleImage,
+            $article->DisplayElements('unixdate'),
+            $article->DisplayElements('unixmodified'),
+            COM_getDisplayName($article->DisplayElements('uid')),
+            $article->getSid()
         );
 
         // Add hreflang link element if Multi Language Content is setup

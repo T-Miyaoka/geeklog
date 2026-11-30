@@ -12,6 +12,7 @@ if (PHP_SAPI !== 'cli') {
 define('HAPPA_IMPORT_ROOT', __DIR__);
 // HAPPA_IMPORT_SITE_ROOT is only for the importer's own tests (a stand-in Geeklog); the server task does not set it.
 define('HAPPA_SITE_ROOT', getenv('HAPPA_IMPORT_SITE_ROOT') ?: 'C:/inetpub/wwwroot/geeklog/2_2_2/public_html');
+define('HAPPA_SITE_URL', rtrim(getenv('HAPPA_IMPORT_SITE_URL') ?: 'https://www.happa.bz', '/'));
 define('HAPPA_MAX_MANIFEST_BYTES', 5242880);
 define('HAPPA_MAX_IMAGES', 10);
 // gl_stories.title and page_title are varchar(128) and the server's database cuts them at 128 bytes,
@@ -1183,6 +1184,90 @@ function importerRequestSitemapRebuild()
     importerLog('SITEMAP_REQUESTED: the next run rebuilds the sitemap.');
 }
 
+/**
+ * IndexNow (2026-11-30): tells Bing and the other IndexNow search engines about new and changed
+ * article URLs right after an import. The key is in indexnow-key.txt beside the importer and must
+ * also be published as <site root>/<key>.txt (that public file is how the engines verify it).
+ * Without a valid key nothing is sent. A failure is logged and never fails the import.
+ */
+function importerIndexNowKey()
+{
+    $key = @file_get_contents(HAPPA_IMPORT_ROOT . '/indexnow-key.txt');
+    $key = is_string($key) ? trim($key) : '';
+    if (!preg_match('/^[a-f0-9]{32}$/', $key)) {
+        return null;
+    }
+    $published = @file_get_contents(HAPPA_SITE_ROOT . '/' . $key . '.txt');
+    if (!is_string($published) || trim($published) !== $key) {
+        importerLog('INDEXNOW_SKIPPED: the key file ' . $key . '.txt is missing from the site root or does not match.');
+        return null;
+    }
+    return $key;
+}
+
+/** The IndexNow request body for URLs of this site (other hosts are dropped); null when none remain. */
+function importerIndexNowPayload(array $urls, $key, $siteUrl)
+{
+    $host = parse_url($siteUrl, PHP_URL_HOST);
+    $list = array();
+    foreach ($urls as $url) {
+        $url = trim((string) $url);
+        if ($url !== '' && parse_url($url, PHP_URL_HOST) === $host && preg_match('#^https://#', $url) && !in_array($url, $list, true)) {
+            $list[] = $url;
+        }
+    }
+    if (count($list) === 0) {
+        return null;
+    }
+    return array('host' => $host, 'key' => $key, 'keyLocation' => $siteUrl . '/' . $key . '.txt', 'urlList' => array_slice($list, 0, 10000));
+}
+
+function importerIndexNowSubmit(array $urls, $reason)
+{
+    $key = importerIndexNowKey();
+    if ($key === null || !function_exists('curl_init')) {
+        return false;
+    }
+    $payload = importerIndexNowPayload($urls, $key, HAPPA_SITE_URL);
+    if ($payload === null) {
+        return false;
+    }
+    $curl = curl_init('https://api.indexnow.org/indexnow');
+    curl_setopt_array($curl, array(
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_SLASHES),
+        CURLOPT_HTTPHEADER => array('Content-Type: application/json; charset=utf-8'),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_CONNECTTIMEOUT => 10,
+    ));
+    $body = curl_exec($curl);
+    $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+    $error = curl_error($curl);
+    curl_close($curl);
+    if ($status === 200 || $status === 202) {
+        importerLog('INDEXNOW_SENT (' . $reason . '): urls=' . count($payload['urlList']) . '; status=' . $status . '.');
+        return true;
+    }
+    importerLog('INDEXNOW_FAILED (' . $reason . '): status=' . $status . '; ' . importerShortText($error !== '' ? $error : (string) $body));
+    return false;
+}
+
+/**
+ * A one-off list of URLs to submit (for example every URL of the sitemap after the key was set up):
+ * indexnow-requested beside the importer, one URL per line. It is removed after the attempt.
+ */
+function importerIndexNowRequested()
+{
+    $path = HAPPA_IMPORT_ROOT . '/indexnow-requested';
+    if (!is_file($path)) {
+        return;
+    }
+    $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    @unlink($path);
+    importerIndexNowSubmit(is_array($lines) ? $lines : array(), 'requested');
+}
+
 /** The sitemap builder beside the importer (<site>\happa-sitemap); see happa-sitemap/README.md. */
 function importerSitemapRoot()
 {
@@ -1323,6 +1408,7 @@ function main()
         if (importerSitemapDue()) {
             importerRefreshSitemap('scheduled');
         }
+        importerIndexNowRequested();
         importerLog('QUEUE_EMPTY: no article package was found in inbox/ready; credentials/credentials.ini was not read and Geeklog login was not attempted. Run PHP with --check-credentials to verify credentials without importing an article.');
         exit(0);
     }
@@ -1360,6 +1446,13 @@ function main()
         movePackage($processingPath, uniqueDestination(HAPPA_IMPORT_ROOT . '/inbox/done', $packageName));
         importerLog('Imported package ' . $packageName . '; articles=' . count($successes) . '; published=' . count(array_filter($successes, function ($item) { return $item['publish']; })) . '.');
         importerRequestSitemapRebuild();
+        $publishedUrls = array();
+        foreach ($successes as $item) {
+            if ($item['publish']) {
+                $publishedUrls[] = HAPPA_SITE_URL . '/article.php?story=' . $item['sid'];
+            }
+        }
+        importerIndexNowSubmit($publishedUrls, 'import');
     } catch (Throwable $error) {
         $safeMessage = $error->getMessage();
         @file_put_contents($processingPath . '/import-error.txt', $safeMessage . PHP_EOL . 'Completed before failure: ' . json_encode($successes, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));

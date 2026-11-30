@@ -131,6 +131,129 @@ function happa_articleShareImage($sid, $fallback, $imagesPath, $imagesUrl)
     return $result;
 }
 
+/**
+ * Search title of a blog article (2026-11-30). Titles start with "DEVELOPMENT PLAN #n —" or
+ * "DEVELOPMENT SNAPSHOT #n —", which pushed the subject to the end of the <title> and left the
+ * game name out. The <title> puts the subject first and the game name and number after it. The
+ * heading on the page does not change. A page title set on its own in Geeklog is kept.
+ */
+function happa_articleSearchTitle($title, $pageTitle, $sid)
+{
+    $title = (string) $title;
+    if ($pageTitle !== '' && $pageTitle !== $title) {
+        return $pageTitle;
+    }
+    if (!preg_match('/^DEVELOPMENT (PLAN|SNAPSHOT) #(\d+)\s*[\x{2014}\-]+\s*(.+)$/u', $title, $match)) {
+        return $title;
+    }
+    $english = substr((string) $sid, -3) === '_en';
+    if ($english) {
+        return $match[3] . ' | Ashwind Chronicle ' . ($match[1] === 'PLAN' ? 'Dev Plan' : 'Devlog') . ' #' . $match[2];
+    }
+    return $match[3] . '｜Ashwind Chronicle ' . ($match[1] === 'PLAN' ? '開発構想' : '開発記録') . ' #' . $match[2];
+}
+
+/**
+ * Search description of a blog article (2026-11-30): the article's own opening text. Development
+ * plans begin with the same notice ("this is a plan, not implemented yet"), which made every plan
+ * show the same snippet; the notice, image tags and image captions (paragraphs that are only <em>)
+ * are left out. A description set in Geeklog is used as it is.
+ */
+function happa_articleSearchDescription($metaDescription, $introHtml, $sid)
+{
+    $metaDescription = trim((string) $metaDescription);
+    if ($metaDescription !== '') {
+        return $metaDescription;
+    }
+    $english = substr((string) $sid, -3) === '_en';
+    $html = preg_replace('/\[(?:image|unscaled)\d+(?:_left|_right)?\]/i', ' ', (string) $introHtml);
+    $parts = array();
+    if (preg_match_all('#<p\b[^>]*>(.*?)</p>#is', $html, $paragraphs)) {
+        foreach ($paragraphs[1] as $paragraph) {
+            if (preg_match('#^\s*<em\b[^>]*>.*</em>\s*$#is', $paragraph)) {
+                continue;
+            }
+            $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($paragraph), ENT_QUOTES, 'UTF-8')));
+            if ($text === '' || strpos($text, 'これから開発したい内容を紹介する構想の記事です') !== false
+                || stripos($text, 'This is a development plan') === 0) {
+                continue;
+            }
+            $parts[] = $text;
+        }
+    }
+    if (count($parts) === 0) {
+        $parts[] = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8')));
+    }
+    $text = implode(' ', $parts);
+    $limit = $english ? 155 : 110;
+    if (mb_strlen($text, 'UTF-8') > $limit) {
+        $text = rtrim(mb_substr($text, 0, $limit - 1, 'UTF-8')) . '…';
+    }
+    return $text;
+}
+
+/** JSON-LD script element for structured data (2026-11-30). */
+function happa_jsonLd(array $data)
+{
+    return '<script type="application/ld+json">'
+        . json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP)
+        . '</script>' . LB;
+}
+
+/** BlogPosting structured data of a blog article (2026-11-30). */
+function happa_articleJsonLd($headline, $description, $url, $image, $published, $modified, $author, $sid)
+{
+    global $_CONF;
+
+    $data = array(
+        '@context' => 'https://schema.org',
+        '@type' => 'BlogPosting',
+        'headline' => mb_substr(html_entity_decode((string) $headline, ENT_QUOTES, 'UTF-8'), 0, 110, 'UTF-8'),
+        'description' => (string) $description,
+        'url' => (string) $url,
+        'mainEntityOfPage' => (string) $url,
+        'image' => array((string) $image),
+        'datePublished' => date('c', (int) $published),
+        'inLanguage' => substr((string) $sid, -3) === '_en' ? 'en' : 'ja',
+        'author' => array('@type' => 'Person', 'name' => (string) $author, 'url' => $_CONF['site_url'] . '/'),
+        'publisher' => array(
+            '@type' => 'Organization',
+            'name' => 'Happa',
+            'url' => $_CONF['site_url'] . '/',
+            'logo' => array('@type' => 'ImageObject', 'url' => $_CONF['site_url'] . '/images/happa-game-logo.png'),
+        ),
+        'about' => array('@type' => 'VideoGame', 'name' => 'Ashwind Chronicle', 'url' => $_CONF['site_url'] . '/'),
+    );
+    if ((int) $modified > (int) $published) {
+        $data['dateModified'] = date('c', (int) $modified);
+    }
+    return happa_jsonLd($data);
+}
+
+/** VideoGame structured data of the top page (2026-11-30). The game is distributed free of charge. */
+function happa_gameJsonLd($name, $description, $url, $image, $language)
+{
+    global $_CONF;
+
+    return happa_jsonLd(array(
+        '@context' => 'https://schema.org',
+        '@type' => 'VideoGame',
+        'name' => (string) $name,
+        'alternateName' => array('Ashwind Chronicle', 'アッシュウィンド・クロニクル', '灰と風の年代記'),
+        'description' => (string) $description,
+        'url' => (string) $url,
+        'image' => (string) $image,
+        'genre' => $language === 'ja' ? array('ストラテジー', 'シミュレーション') : array('Strategy', 'Simulation'),
+        'gamePlatform' => 'PC',
+        'operatingSystem' => 'Windows',
+        'applicationCategory' => 'Game',
+        'inLanguage' => array('ja', 'en'),
+        'isAccessibleForFree' => true,
+        'author' => array('@type' => 'Organization', 'name' => 'Happa', 'url' => $_CONF['site_url'] . '/'),
+        'sameAs' => array($_CONF['site_url'] . '/downloads/index.php'),
+    ));
+}
+
 function happa_buildOpenGraphHeader($title, $description, $canonical, $image, $type = 'website', $locale = '', $alternateLocale = '', $imageWidth = 1200, $imageHeight = 630)
 {
     $escape = static function ($value) {

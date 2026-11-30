@@ -194,3 +194,10 @@ When `happa-sitemap\build-sitemap.php` is installed beside this folder, the impo
 after each imported package, on an empty-queue run once 24 hours have passed since the last attempt, and whenever
 `happa-sitemap\rebuild-requested` exists. The result is logged as `SITEMAP_REFRESHED` or `SITEMAP_FAILED` and never fails
 an import. See `happa-sitemap/README.md`.
+
+## IndexNow（2026-11-30）
+
+取り込みで公開した記事の URL を、取り込みの直後に IndexNow（`https://api.indexnow.org/indexnow`）へ送り、Bing などの検索エンジンへ知らせる。
+鍵は取り込みのフォルダーの `indexnow-key.txt`（32 桁の 16 進数）で、同じ鍵を `public_html/<鍵>.txt` として公開する（検索エンジンはこのファイルで鍵を確かめる）。
+どちらかが無いか一致しなければ何も送らない。送信の失敗はログ（`INDEXNOW_FAILED`）に残すだけで、取り込みは失敗にしない。
+一度にまとめて送る時は、取り込みのフォルダーに `indexnow-requested`（1 行 1 URL）を置くと、次の空の実行で送って消す。
