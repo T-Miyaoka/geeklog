@@ -54,6 +54,25 @@ expect(importerVerifySavedArticle($update, $before, $before) !== null, 'The frag
 expect(importerVerifySavedArticle($update, $before, array('bodytext' => '<p>keep</p>', 'image_count' => 2) + $before) !== null, 'The image count must not change.');
 echo "PASS content-only updates are verified.\n";
 
+// replace_text: every occurrence in the intro and body is replaced; a missing target stops before any save.
+importerValidateReplaceText(array(array('find' => '腐海', 'replace' => '樹海')));
+foreach (array(array(), array(array('find' => '', 'replace' => 'x')), array(array('find' => 'a')), array(array('find' => 'a', 'replace' => 'b', 'x' => 1))) as $bad) {
+    $threw = false;
+    try { importerValidateReplaceText($bad); } catch (RuntimeException $e) { $threw = true; }
+    expect($threw, 'Invalid replace_text must be rejected: ' . json_encode($bad));
+}
+$replace = array('sid' => 's_ja', 'topic' => 'Blog_ja', 'publish' => true, 'update_existing' => true, 'preserve_existing_content' => true, 'replace_text' => array(array('find' => '腐海', 'replace' => '樹海')), 'images' => array());
+list($intro, $body) = importerApplyContentOnlyEdit($replace, '<p>腐海の縁</p>', '<p>腐海と腐海</p><img src="a.jpg">');
+expect($intro === '<p>樹海の縁</p>' && $body === '<p>樹海と樹海</p><img src="a.jpg">', 'replace_text must replace every occurrence: ' . $intro . $body);
+$threw = false;
+try { importerApplyContentOnlyEdit($replace, '<p>none</p>', '<p>none</p>'); } catch (RuntimeException $e) { $threw = true; }
+expect($threw, 'A missing replace_text target must stop the update.');
+$before = array('exists' => true, 'draft_flag' => 0, 'introtext' => '<p>腐海</p>', 'bodytext' => '<p>腐海</p>', 'tid' => 'Blog_ja', 'image_count' => 2);
+expect(importerVerifySavedArticle($replace, $before, array('introtext' => '<p>樹海</p>', 'bodytext' => '<p>樹海</p>') + $before) === null, 'A replaced article verifies.');
+expect(importerVerifySavedArticle($replace, $before, array('introtext' => '<p>腐海</p>', 'bodytext' => '<p>樹海</p>') + $before) !== null, 'Text left in the intro fails.');
+expect(importerVerifySavedArticle($replace, $before, array('introtext' => '<p>樹海</p>', 'bodytext' => '<p>樹海</p>', 'image_count' => 1) + $before) !== null, 'A changed image count fails.');
+echo "PASS replace_text edits are applied and verified.\n";
+
 // Staged image copies are removed, also when the list is empty or a file is gone.
 $tmp = tempnam(sys_get_temp_dir(), 'happa-import-work-');
 importerRemoveFiles(array($tmp, '', $tmp . '-missing'));
