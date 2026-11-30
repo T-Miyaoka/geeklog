@@ -543,6 +543,14 @@ if (!empty($current_topic)) {
         $_CONF['site_url'] . '/?lang=ja',
         $_CONF['site_url'] . '/?lang=en'
     );
+    // Happa (2026-11-30): VideoGame structured data of the game the site is about.
+    $header .= happa_gameJsonLd(
+        $homeTitle,
+        $homeDescription,
+        $homeCanonical,
+        $_CONF['site_url'] . '/images/articles/ashwind-developer-blog-og.jpg',
+        $isJapanese ? 'ja' : 'en'
+    );
 }
 
 $documentOptions = array(
