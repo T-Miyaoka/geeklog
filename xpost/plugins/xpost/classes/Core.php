@@ -52,6 +52,35 @@ class Text
         }
     }
 
+    /**
+     * The image announcement (2026-11-30): the first post carries the image and a short text
+     * without links; the article URLs go in a reply to it. The reply text must pass validate().
+     */
+    public static function validateImagePost($text, $replyText, array $articles)
+    {
+        if (trim($text) === '' || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $text)) {
+            throw new \RuntimeException('画像付きの投稿の本文を入力してください（制御文字は使用できません）。');
+        }
+        if (self::weight($text) > 280) {
+            throw new \RuntimeException('画像付きの投稿の本文が280文字の上限を超えています。短くしてください。');
+        }
+        try { self::validate($replyText, $articles); }
+        catch (\RuntimeException $error) { throw new \RuntimeException('記事のURLを入れる返信: ' . $error->getMessage()); }
+    }
+
+    /** Checks an image for POST /2/media/upload (tweet_image: JPEG or PNG, at most 5 MB). */
+    public static function imageBytes($bytes)
+    {
+        if (!is_string($bytes) || $bytes === '' || strlen($bytes) > 5 * 1024 * 1024) {
+            throw new \RuntimeException('告知の画像は5MB以下のJPEGまたはPNGにしてください。');
+        }
+        $info = @getimagesizefromstring($bytes);
+        if (!is_array($info) || !in_array($info[2], array(IMAGETYPE_JPEG, IMAGETYPE_PNG), true)) {
+            throw new \RuntimeException('告知の画像は5MB以下のJPEGまたはPNGにしてください。');
+        }
+        return $bytes;
+    }
+
     public static function draft(array $articles)
     {
         $titles = array_map(function ($article) { return self::plain($article['title']); }, $articles);
@@ -286,6 +315,25 @@ class Client
         }
         return $post;
     }
+    /** One-shot image upload (POST /2/media/upload, JSON body with base64). Returns the media id. */
+    public function uploadImage($bytes)
+    {
+        $bytes = Text::imageBytes($bytes);
+        $media = $this->request('POST', '/2/media/upload', array('media' => base64_encode($bytes), 'media_category' => 'tweet_image'));
+        if (empty($media['id']) || !preg_match('/^[0-9]{1,25}$/D', (string) $media['id'])) {
+            throw new ApiException('画像のメディアIDを確認できませんでした。', false);
+        }
+        return (string) $media['id'];
+    }
+    public function publishWithMedia($text, array $mediaIds)
+    {
+        if (count($mediaIds) < 1 || count($mediaIds) > 4) { throw new \RuntimeException('画像は1〜4枚にしてください。'); }
+        $post = $this->request('POST', '/2/tweets', array('text' => $text, 'media' => array('media_ids' => array_values($mediaIds))));
+        if (empty($post['id']) || !preg_match('/^[0-9]+$/D', $post['id'])) {
+            throw new ApiException('投稿IDを確認できませんでした。', true);
+        }
+        return $post;
+    }
     public function replies($postId, $nextToken = '', array $options = array())
     {
         if (!preg_match('/^[0-9]{1,25}$/D', $postId) || !is_string($nextToken)
@@ -496,6 +544,76 @@ class Publisher
                 throw new \RuntimeException($error->getMessage() . ($error->uncertain ? ' 投稿履歴からXの公開状態を確認してください。再送は停止しました。' : ''));
             }
             // A failed persistence leaves the durable "sending" marker, blocking duplicate attempts.
+            $this->store->write('history', $history);
+            return $history[$key];
+        });
+    }
+    /**
+     * The image announcement: upload the images, post the text with them, then reply to that
+     * post with the article URLs. The same interval, duplicate, "sending" and budget rules as
+     * publish() apply. When an image cannot be uploaded nothing has been posted yet, so the
+     * announcement falls back to the usual single post with $fallbackText (which has the URLs).
+     * A failed reply leaves the first post posted; reply_state and reply_error tell what to do.
+     * $images are the raw image bytes (1 to 4).
+     */
+    public function publishImageAnnouncement(array $articles, $text, array $images, $replyText, $fallbackText, $uid, Client $client)
+    {
+        Text::validateImagePost($text, $replyText, $articles);
+        Text::validate($fallbackText, $articles);
+        if (count($images) < 1 || count($images) > 4) { throw new \RuntimeException('画像は1〜4枚にしてください。'); }
+        foreach ($images as $bytes) { Text::imageBytes($bytes); }
+        return $this->store->locked(function () use ($articles, $text, $images, $replyText, $fallbackText, $uid, $client) {
+            $history = $this->store->read('history');
+            Policy::announcementDue($history);
+            $sids = array_column($articles, 'sid');
+            foreach ($history as $entry) {
+                if (!isset($entry['sids'], $entry['state'])) { throw new \RuntimeException('投稿履歴の形式を確認してください。'); }
+                if (array_intersect($sids, $entry['sids']) && $entry['state'] !== 'failed') {
+                    throw new \RuntimeException('選択した記事は投稿済み、または送信結果の確認待ちです。履歴を確認してください。');
+                }
+            }
+            $user = $client->identity();
+            $key = bin2hex(random_bytes(16));
+            $history[$key] = array('sids' => $sids, 'text' => $text, 'uid' => (int) $uid,
+                'username' => $user['username'], 'user_id' => $user['id'], 'state' => 'sending', 'at' => gmdate('c'), 'url' => '',
+                'format' => 'image', 'reply_text' => $replyText, 'reply_state' => 'pending');
+            $this->store->write('history', $history);
+            $mediaIds = array();
+            $mediaError = '';
+            try {
+                foreach ($images as $bytes) { $mediaIds[] = $client->uploadImage($bytes); }
+            } catch (\RuntimeException $error) {
+                // Nothing has been posted yet (an uploaded but unused image is not public).
+                $mediaError = $error->getMessage();
+            }
+            try {
+                if ($mediaError === '') {
+                    $post = $client->publishWithMedia($text, $mediaIds);
+                } else {
+                    $history[$key] = array_merge($history[$key], array('format' => 'text', 'text' => $fallbackText,
+                        'reply_text' => '', 'reply_state' => 'none', 'media_error' => $mediaError));
+                    $this->store->write('history', $history);
+                    $post = $client->publish($fallbackText);
+                }
+                $history[$key]['state'] = 'posted';
+                $history[$key]['post_id'] = $post['id'];
+                $history[$key]['url'] = 'https://x.com/' . rawurlencode($user['username']) . '/status/' . $post['id'];
+            } catch (ApiException $error) {
+                $history[$key]['state'] = $error->uncertain ? 'uncertain' : 'failed';
+                $this->store->write('history', $history);
+                throw new \RuntimeException($error->getMessage() . ($error->uncertain ? ' 投稿履歴からXの公開状態を確認してください。再送は停止しました。' : ''));
+            }
+            $this->store->write('history', $history);
+            if ($mediaError !== '') { return $history[$key]; }
+            try {
+                $reply = $client->publishReply($post['id'], $replyText);
+                $history[$key]['reply_state'] = 'posted';
+                $history[$key]['reply_post_id'] = $reply['id'];
+                $history[$key]['reply_url'] = 'https://x.com/' . rawurlencode($user['username']) . '/status/' . $reply['id'];
+            } catch (\RuntimeException $error) {
+                $history[$key]['reply_state'] = $error instanceof ApiException && $error->uncertain ? 'uncertain' : 'failed';
+                $history[$key]['reply_error'] = $error->getMessage();
+            }
             $this->store->write('history', $history);
             return $history[$key];
         });

@@ -175,6 +175,92 @@ expect($result['state'] === 'failed' && strpos($result['reason'], '予算') !== 
 // No secret reaches the result.
 expect(strpos(json_encode($result) . json_encode(importerAnnounceOnX($pair, 7, options(storeDir('secret'), standInClient($calls, 403)))), '"k"') === false, 'results contain no credential values');
 
+// Image announcement (2026-11-30): image post without links, then a reply with the URLs.
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+$imagePackage = $root . '/image-package';
+mkdir($imagePackage . '/images', 0777, true);
+file_put_contents($imagePackage . '/images/ja-01.png', $png);
+file_put_contents($imagePackage . '/images/not-image.jpg', 'text');
+expect(count(importerValidateImagePost($imagePackage, array('text' => 't', 'images' => array('images/ja-01.png'), 'reply_text' => 'r'))) === 1, 'x_image_post with one package PNG is valid');
+foreach (array(
+    array('text' => 't', 'images' => array('images/ja-01.png')),
+    array('text' => '', 'images' => array('images/ja-01.png'), 'reply_text' => 'r'),
+    array('text' => 't', 'images' => array(), 'reply_text' => 'r'),
+    array('text' => 't', 'images' => array('images/not-image.jpg'), 'reply_text' => 'r'),
+    array('text' => 't', 'images' => array('../x.png'), 'reply_text' => 'r'),
+    array('text' => 't', 'images' => array('images/ja-01.png'), 'reply_text' => 'r', 'extra' => 1),
+) as $bad) {
+    $error = '';
+    try { importerValidateImagePost($imagePackage, $bad); } catch (RuntimeException $e) { $error = $e->getMessage(); }
+    expect($error !== '', 'an invalid x_image_post is rejected: ' . $error);
+}
+$urls = "https://www.happa.bz/article.php?story=devblog-068_ja\nhttps://www.happa.bz/article.php?story=devblog-068_en";
+$imagePair = $pair + array('x_text' => "開発者ブログ #68\n" . $urls, 'x_image_post' => array('text' => "開発者ブログ #68：画像の説明\n#AshwindChronicle", 'images' => array('images/ja-01.png'), 'reply_text' => "記事はこちら\n" . $urls));
+
+/** Stand-in for the image flow: statuses for upload, the first post and the reply. Records request bodies. */
+function imageClient(&$calls, &$bodies, $dir, $upload = 200, $post = 201, $reply = 201)
+{
+    global $config;
+    $n = 0;
+    $transport = function ($method, $url, $headers, $body) use (&$calls, &$bodies, &$n, $upload, $post, $reply) {
+        $path = parse_url($url, PHP_URL_PATH);
+        $calls[] = $method . ' ' . $path; $bodies[] = $body === null ? null : json_decode($body, true);
+        if ($method === 'GET') { return array('status' => 200, 'body' => '{"data":{"id":"42","username":"__MeeSan__"}}'); }
+        if ($path === '/2/media/upload') { return $upload < 300 ? array('status' => $upload, 'body' => '{"data":{"id":"1880000000000000001","media_key":"3_1"}}') : array('status' => $upload, 'body' => '{"errors":[{"code":1}]}'); }
+        $status = $n++ === 0 ? $post : $reply;
+        $id = $n === 1 ? '2114844960390553999' : '2114844960390554000';
+        return $status < 300 ? array('status' => $status, 'body' => '{"data":{"id":"' . $id . '","text":"x"}}') : array('status' => $status, 'body' => '{"errors":[{"code":1}]}');
+    };
+    return new Happa\XPost\Client($config, $transport, new Happa\XPost\Store($dir));
+}
+function imageOptions($dir, $client) { global $imagePackage; return options($dir, $client) + array('package_path' => $imagePackage); }
+
+$dir = storeDir('image'); $calls = array(); $bodies = array();
+$result = importerAnnounceOnX($imagePair, 7, imageOptions($dir, imageClient($calls, $bodies, $dir)));
+$history = readJson($dir, 'history'); $entry = reset($history);
+expect($result['state'] === 'posted' && $result['url'] === 'https://x.com/__MeeSan__/status/2114844960390553999' && $result['reply_state'] === 'posted'
+    && $result['reply_url'] === 'https://x.com/__MeeSan__/status/2114844960390554000' && $result['format'] === 'image' && $result['reason'] === '', 'the image announcement posts and replies: ' . json_encode($result, JSON_UNESCAPED_UNICODE));
+expect($calls === array('GET /2/users/me', 'POST /2/media/upload', 'POST /2/tweets', 'POST /2/tweets'), 'account check, one upload, the image post and one reply');
+expect($bodies[1]['media_category'] === 'tweet_image' && base64_decode($bodies[1]['media']) === $png, 'the upload sends the package image as base64 tweet_image');
+expect($bodies[2] === array('text' => $imagePair['x_image_post']['text'], 'media' => array('media_ids' => array('1880000000000000001'))), 'the first post has the text and the media id, and no URL');
+expect($bodies[3] === array('text' => $imagePair['x_image_post']['reply_text'], 'reply' => array('in_reply_to_tweet_id' => '2114844960390553999')), 'the reply carries the article URLs and answers the first post');
+expect($entry['state'] === 'posted' && $entry['format'] === 'image' && $entry['reply_state'] === 'posted' && $entry['post_id'] === '2114844960390553999', 'history records the image post and its reply');
+$budget = readJson($dir, 'api-budget'); $month = reset($budget);
+expect($month['spent'] === 240 && $month['pending'] === array(), 'budget: account 10 + upload 15 + post 15 + reply with URL 200');
+$calls = array();
+$history[key($history)]['at'] = gmdate('c', time() - 30 * 86400); (new Happa\XPost\Store($dir))->write('history', $history);
+$result = importerAnnounceOnX($imagePair, 7, imageOptions($dir, imageClient($calls, $bodies, $dir)));
+expect($result['state'] === 'skipped' && $calls === array(), 'an image announcement is not repeated');
+
+$dir = storeDir('image-upload-refused'); $calls = array(); $bodies = array();
+$result = importerAnnounceOnX($imagePair, 7, imageOptions($dir, imageClient($calls, $bodies, $dir, 400)));
+$history = readJson($dir, 'history'); $entry = reset($history);
+expect($result['state'] === 'posted' && $result['format'] === 'text' && strpos($result['reason'], '画像を送れなかった') !== false, 'a refused upload falls back to the text post: ' . $result['reason']);
+expect($calls === array('GET /2/users/me', 'POST /2/media/upload', 'POST /2/tweets') && $bodies[2] === array('text' => $imagePair['x_text']), 'the fallback posts x_text (with the URLs) once and no reply');
+expect($entry['format'] === 'text' && $entry['text'] === $imagePair['x_text'] && $entry['state'] === 'posted', 'history records the fallback text');
+
+$dir = storeDir('image-reply-refused'); $calls = array(); $bodies = array();
+$result = importerAnnounceOnX($imagePair, 7, imageOptions($dir, imageClient($calls, $bodies, $dir, 200, 201, 403)));
+$history = readJson($dir, 'history'); $entry = reset($history);
+expect($result['state'] === 'posted' && $result['reply_state'] === 'failed' && strpos($result['reason'], $imagePair['x_image_post']['reply_text']) !== false, 'a refused reply leaves the post posted and gives the reply text: ' . $result['reason']);
+expect($entry['state'] === 'posted' && $entry['reply_state'] === 'failed' && count($calls) === 4, 'history records the failed reply without a retry');
+
+$dir = storeDir('image-reply-unknown'); $calls = array(); $bodies = array();
+$result = importerAnnounceOnX($imagePair, 7, imageOptions($dir, imageClient($calls, $bodies, $dir, 200, 201, 503)));
+expect($result['state'] === 'posted' && $result['reply_state'] === 'uncertain' && strpos($result['reason'], '結果不明') !== false, 'an unknown reply outcome is reported as uncertain');
+
+$dir = storeDir('image-post-unknown'); $calls = array(); $bodies = array();
+$result = importerAnnounceOnX($imagePair, 7, imageOptions($dir, imageClient($calls, $bodies, $dir, 200, 503)));
+$history = readJson($dir, 'history'); $entry = reset($history);
+expect($result['state'] === 'uncertain' && $entry['state'] === 'uncertain' && count($calls) === 3, 'an unknown outcome of the image post is uncertain and no reply is sent');
+
+$dir = storeDir('image-reply-no-url'); $calls = array();
+$noUrl = $imagePair; $noUrl['x_image_post']['reply_text'] = '記事はこちら';
+$result = importerAnnounceOnX($noUrl, 7, imageOptions($dir, imageClient($calls, $bodies, $dir)));
+expect($result['state'] === 'failed' && strpos($result['reason'], 'URL') !== false && $calls === array(), 'a reply text without the article URLs fails before any request');
+$result = importerAnnounceOnX($imagePair, 7, options(storeDir('image-no-path'), imageClient($calls, $bodies, $dir)));
+expect($result['state'] === 'failed' && $calls === array(), 'without the package path the image announcement fails before any request');
+
 $remove = function ($path) use (&$remove) {
     if (is_dir($path) && !is_link($path)) { foreach (array_diff(scandir($path), array('.', '..')) as $name) { $remove($path . '/' . $name); } rmdir($path); }
     elseif (file_exists($path) || is_link($path)) { unlink($path); }
