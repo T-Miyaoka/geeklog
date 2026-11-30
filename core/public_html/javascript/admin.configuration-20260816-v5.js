@@ -101,6 +101,14 @@ $.widget("custom.search_config", $.ui.autocomplete, {
 // currently selected tab
 var selectedTab;
 $(function() {
+    // admin/configuration.php includes this file twice (with and without ?v=).
+    // A second set of tab handlers left the "More.." list empty and removed
+    // tabs again on resize, so only the first copy sets up the page (2026-11-30).
+    if (window.happaConfigurationTabsReady) {
+        return;
+    }
+    window.happaConfigurationTabsReady = true;
+
     // start bootstrap
     var bootstrap = true;
 
