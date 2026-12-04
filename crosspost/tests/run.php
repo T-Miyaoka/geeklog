@@ -19,6 +19,7 @@ use Happa\CrossPost\Articles;
 use Happa\CrossPost\Bluesky;
 use Happa\CrossPost\Mastodon;
 use Happa\CrossPost\Qiita;
+use Happa\CrossPost\Zenn;
 use Happa\CrossPost\Sender;
 use Happa\CrossPost\View;
 
@@ -301,6 +302,62 @@ check(count($calls) === 1 && $store->read('history')[$key]['private'] === false,
 $http = fakeHttp(array(array('GET', '/authenticated_user', array('status' => 200, 'body' => '{"id":"dev"}'))), $calls);
 check((new Qiita($qiitaConfig, $http))->verify()['id'] === 'dev' && in_array('Authorization: Bearer qiita-secret', $calls[0]['headers'], true), 'Qiita connection check');
 
+// --- Zenn (GitHub integration) ---
+$zennConfig = array('github_token' => 'gh-secret', 'repository' => 'T-Miyaoka/zenn-articles', 'branch' => 'main', 'zenn_user' => 'happa');
+$zennDraft = $single['zenn'];
+check($zennDraft['slug'] === Drafts::zennSlug($zennDraft['sids'][0]) && preg_match('/^[a-z0-9_-]{12,50}$/D', $zennDraft['slug']), 'Zenn draft has a valid default slug');
+check(Drafts::zennSlug('tech-001-daily-economy-33s-to-8s_ja') === 'tech-001-daily-economy-33s-to-8s' && Drafts::zennSlug('a_ja') === 'a-happa-article'
+    && strlen(Drafts::zennSlug(str_repeat('x', 80) . '_ja')) === 50, 'Zenn slug from the SID (suffix removed, 12-50 characters)');
+rejects(function () use ($zennDraft, $articlesBySid) { Drafts::validate('zenn', array('slug' => 'Bad Slug') + $zennDraft, $articlesBySid); }, 'Zenn slug checked', 'slug');
+rejects(function () use ($zennDraft, $articlesBySid) { Drafts::validate('zenn', array('body' => str_replace('published: false', 'published: true', $zennDraft['body'])) + $zennDraft, $articlesBySid); }, 'Zenn is sent unpublished only', 'published: false');
+$old = $zennDraft; unset($old['slug']);
+rejects(function () use ($old, $articlesBySid) { Drafts::validate('zenn', $old, $articlesBySid); }, 'Zenn draft made before the slug field needs a saved slug', 'slug');
+$store = fixture('zenn'); $sender = new Sender($store, $images);
+$path = '/repos/T-Miyaoka/zenn-articles/contents/articles/' . $zennDraft['slug'] . '.md';
+$commit = array('status' => 201, 'body' => json_encode(array('content' => array('sha' => str_repeat('a', 40)), 'commit' => array('sha' => str_repeat('b', 40)))));
+$http = fakeHttp(array(array('GET', $path . '?ref=main', array('status' => 404, 'body' => '{"message":"Not Found"}')), array('PUT', $path, $commit)), $calls);
+$result = $sender->send('zenn', $zennDraft, $articlesBySid, 2, new Zenn($zennConfig, $http));
+$put = json_decode($calls[1]['body'], true);
+check($calls[1]['url'] === 'https://api.github.com' . $path && base64_decode($put['content']) === $zennDraft['body'] && $put['branch'] === 'main' && !isset($put['sha'])
+    && in_array('Authorization: Bearer gh-secret', $calls[1]['headers'], true) && in_array('X-GitHub-Api-Version: 2022-11-28', $calls[1]['headers'], true), 'Zenn article committed as a new file on the branch');
+check($result['private'] === true && $result['url'] === 'https://zenn.dev/happa/articles/' . $zennDraft['slug'] && $result['commit'] === str_repeat('b', 40)
+    && View::stateLabel($result) === '下書きで作成済み（非公開）', 'Zenn article recorded as unpublished');
+$store2 = fixture('zenn-exists'); $sender2 = new Sender($store2, $images);
+$existing = array('status' => 200, 'body' => json_encode(array('sha' => str_repeat('c', 40), 'content' => base64_encode($zennDraft['body']))));
+$http = fakeHttp(array(array('GET', $path, $existing)), $calls);
+rejects(function () use ($sender2, $zennDraft, $articlesBySid, $zennConfig, $http) { $sender2->send('zenn', $zennDraft, $articlesBySid, 2, new Zenn($zennConfig, $http)); }, 'Existing file is never overwritten', '既にあります');
+check(count($calls) === 1 && $store2->read('history')[History::key('zenn', $zennDraft['sids'])]['state'] === 'failed', 'Existing file: nothing written, failed (retry allowed)');
+$http = fakeHttp(array(array('GET', $path, array('status' => 404, 'body' => '{}')), array('PUT', $path, array('status' => 502, 'body' => 'bad gateway'))), $calls);
+$store3 = fixture('zenn-502'); $sender3 = new Sender($store3, $images);
+rejects(function () use ($sender3, $zennDraft, $articlesBySid, $zennConfig, $http) { $sender3->send('zenn', $zennDraft, $articlesBySid, 2, new Zenn($zennConfig, $http)); }, 'Zenn commit 502', '送信された可能性');
+check($store3->read('history')[History::key('zenn', $zennDraft['sids'])]['state'] === 'unknown', 'Zenn commit outcome unknown is recorded');
+$key = History::key('zenn', $zennDraft['sids']);
+$edited = str_replace("published: false\n", "published: false\n", $zennDraft['body']) . "\nEdited in the repository\n";
+$file = array('status' => 200, 'body' => json_encode(array('sha' => str_repeat('d', 40), 'content' => chunk_split(base64_encode($edited), 60, "\n"))));
+$http = fakeHttp(array(array('GET', $path . '?ref=main', $file), array('PUT', $path, $commit)), $calls);
+$result = $sender->publishZenn($key, new Zenn($zennConfig, $http));
+$put = json_decode($calls[1]['body'], true);
+$published = base64_decode($put['content']);
+check($put['sha'] === str_repeat('d', 40) && Zenn::published($published) === true && strpos($published, 'Edited in the repository') !== false
+    && substr_count($published, 'published: true') === 1 && strpos($published, 'published: false') === false, 'Publish flips published: true and keeps edits made in the repository');
+check($result['private'] === false && $result['publish_state'] === 'sent' && View::stateLabel($result) === '公開済み', 'Zenn article recorded as public');
+rejects(function () use ($sender, $key, $zennConfig, $http) { $sender->publishZenn($key, new Zenn($zennConfig, $http)); }, 'Public Zenn article cannot be published again', '公開済み');
+check(Zenn::published("---\ntitle: \"a\"\npublished: true\n---\n\npublished: false\n") === true && Zenn::published("no front matter") === null
+    && Zenn::publishedText("---\npublished: false\n---\n\npublished: false\n") === "---\npublished: true\n---\n\npublished: false\n", 'Only the front matter is read and changed');
+$http = fakeHttp(array(array('GET', '/repos/T-Miyaoka/zenn-articles', array('status' => 200, 'body' => '{"full_name":"T-Miyaoka/zenn-articles","private":true,"permissions":{"push":true}}')),
+    array('GET', '/branches/main', array('status' => 200, 'body' => '{"name":"main"}'))), $calls);
+check((new Zenn($zennConfig, $http))->verify() === array('repository' => 'T-Miyaoka/zenn-articles', 'private' => true) && count($calls) === 2
+    && $calls[0]['method'] === 'GET' && $calls[1]['method'] === 'GET', 'Zenn connection check only reads');
+$http = fakeHttp(array(array('GET', '/repos/T-Miyaoka/zenn-articles', array('status' => 200, 'body' => '{"full_name":"T-Miyaoka/zenn-articles","permissions":{"push":false}}'))), $calls);
+rejects(function () use ($zennConfig, $http) { (new Zenn($zennConfig, $http))->verify(); }, 'Read-only token refused', 'Read and write');
+rejects(function () use ($http) { new Zenn(array('github_token' => '', 'repository' => '', 'branch' => 'main', 'zenn_user' => ''), $http); }, 'Zenn without settings refuses', '接続設定');
+$store4 = fixture('zenn-settings');
+rejects(function () use ($store4) { $store4->configure('zenn', array('repository' => 'not a repo')); }, 'Repository format checked', '所有者/名前');
+$store4->configure('zenn', array('repository' => 'T-Miyaoka/zenn-articles', 'branch' => '', 'zenn_user' => '@happa', 'github_token' => 'gh-secret'));
+$saved = $store4->credentials()['zenn'];
+check($saved === array('github_token' => 'gh-secret', 'repository' => 'T-Miyaoka/zenn-articles', 'branch' => 'main', 'zenn_user' => 'happa')
+    && Store::visible($store4->credentials())['zenn']['github_token'] === true && Store::ready($store4->credentials(), 'zenn'), 'Zenn settings saved; token shown only as set');
+
 // --- Draft-only targets and manual records ---
 $store = fixture('manual');
 rejects(function () use ($store, $pair) { History::markManual($store, 'zenn', $pair['zenn']['sids'], 'https://example.com/a', 2, array()); }, 'Zenn URL must be on zenn.dev');
@@ -322,9 +379,16 @@ check($updated['title'] === 'New title' && $updated['body'] === "Body\nline", 'D
 rejects(function () use ($store, $key) { Drafts::update($store, $key, 'nope', array()); }, 'Unknown target rejected');
 $html = View::render(array('base' => '/admin/plugins/crosspost/index.php', 'css' => 's.css', 'js' => '', 'token' => 't', 'message' => '', 'error' => '',
     'search' => '', 'selected' => array(), 'recent' => array(), 'drafts' => $store->read('drafts'), 'history' => array(), 'visible' => Store::visible($store->credentials()),
-    'ready' => array('bluesky' => false, 'mastodon' => false, 'qiita' => false), 'confirm' => null));
-check(substr_count($html, 'value="confirm" formaction="/admin/plugins/crosspost/index.php#confirm" disabled') === 3, 'Send disabled without settings');
-check(substr_count($html, 'value="mark_posted"') === 3 && strpos($html, 'r/4Xgaming') !== false && strpos($html, 'cp-copy') !== false, 'Draft-only targets offer copy and manual record');
+    'ready' => array('bluesky' => false, 'mastodon' => false, 'qiita' => false, 'zenn' => false), 'confirm' => null));
+check(substr_count($html, 'value="confirm" formaction="/admin/plugins/crosspost/index.php#confirm" disabled') === 4, 'Send disabled without settings');
+check(substr_count($html, 'value="mark_posted"') === 2 && strpos($html, 'r/4Xgaming') !== false && strpos($html, 'cp-copy') !== false, 'Draft-only targets offer copy and manual record');
+check(strpos($html, 'name="slug" value="') !== false && strpos($html, 'id="settings-zenn"') !== false && strpos($html, 'name="github_token" value=""') !== false
+    && strpos($html, 'name="repository"') !== false, 'Zenn slug field and GitHub settings form are shown');
+$zennHistory = array('zenn:x' => array('target' => 'zenn', 'sids' => $store->read('drafts')[$key]['targets']['zenn']['sids'], 'state' => 'sent', 'private' => true,
+    'post_id' => 'slug-for-test-1', 'url' => 'https://zenn.dev/happa/articles/slug-for-test-1', 'at' => gmdate('c')));
+$html = View::render(array('base' => '/b', 'css' => 's.css', 'js' => '', 'token' => 't', 'message' => '', 'error' => '', 'search' => '', 'selected' => array(), 'recent' => array(),
+    'drafts' => $store->read('drafts'), 'history' => $zennHistory, 'visible' => Store::visible($store->credentials()), 'ready' => array('zenn' => true), 'confirm' => null));
+check(strpos($html, 'value="publish_confirm"') !== false && strpos($html, '下書きで作成済み（非公開）') !== false, 'Unpublished Zenn article offers the publish confirmation');
 Drafts::delete($store, $key);
 check($store->read('drafts') === array(), 'Draft deleted');
 check(!preg_match('/font-weight:\s*(?:bold|[6-9]00)/', file_get_contents(dirname(__DIR__) . '/public_html/admin/plugins/crosspost/style.css')), 'No bold font weight in the stylesheet');

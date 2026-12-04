@@ -103,7 +103,8 @@ class Drafts
             } elseif ($tech && $target === 'qiita') {
                 $draft = $common + array('title' => $first['title'], 'body' => self::techBody($first), 'tags' => self::TECH_QIITA_TAGS);
             } elseif ($tech && $target === 'zenn') {
-                $draft = $common + array('body' => self::zennFront($first['title'], 'tech', self::TECH_ZENN_TOPICS) . self::techBody($first));
+                $draft = $common + array('slug' => self::zennSlug($first['sid']),
+                    'body' => self::zennFront($first['title'], 'tech', self::TECH_ZENN_TOPICS) . self::techBody($first));
             } elseif ($target === 'qiita') {
                 $body = self::lines(array(self::optional($first['description']), '',
                     $image ? '![' . self::markdownText($first['title']) . '](' . $image['url'] . ')' : null, $image ? '' : null,
@@ -115,7 +116,7 @@ class Drafts
                 $body = self::lines(array(self::optional($first['description']), '',
                     $image ? '![' . self::markdownText($first['title']) . '](' . $image['url'] . ')' : null, $image ? '' : null,
                     ($first['lang'] === 'ja' ? '開発者ブログの記事: ' : 'Developer blog: ') . '[' . self::markdownText($first['title']) . '](' . $first['url'] . ')'));
-                $draft = $common + array('body' => $front . $body . "\n");
+                $draft = $common + array('slug' => self::zennSlug($first['sid']), 'body' => $front . $body . "\n");
             } elseif ($target === 'itch') {
                 $draft = $common + array('title' => $first['title'],
                     'body' => self::lines(array(self::optional(Text::truncate($first['description'], 300)), '', 'Read the full devlog on the developer blog:', $first['url'])));
@@ -126,6 +127,16 @@ class Drafts
             $targets[$target] = $draft;
         }
         return $targets;
+    }
+
+    /** Zenn article slug (a-z0-9, "-", "_"; 12-50 characters) from the article SID, without the _ja/_en suffix. */
+    public static function zennSlug($sid)
+    {
+        $slug = preg_replace('/_(?:ja|en)$/D', '', strtolower((string) $sid));
+        $slug = trim(preg_replace('/[^a-z0-9_-]+/', '-', $slug), '-_');
+        $slug = rtrim(substr($slug, 0, 50), '-_');
+        if (strlen($slug) < 12) { $slug = substr($slug . '-happa-article', 0, 50); }
+        return $slug;
     }
 
     public static function isTech(array $articles)
@@ -195,7 +206,7 @@ class Drafts
     public static function fields($target)
     {
         $fields = array('bluesky' => array('text', 'alt', 'use_image'), 'mastodon' => array('text', 'alt', 'use_image'),
-            'qiita' => array('title', 'body', 'tags'), 'zenn' => array('body'), 'itch' => array('title', 'body'), 'reddit' => array('title', 'body'));
+            'qiita' => array('title', 'body', 'tags'), 'zenn' => array('slug', 'body'), 'itch' => array('title', 'body'), 'reddit' => array('title', 'body'));
         if (!isset($fields[$target])) { throw new \RuntimeException('連携先を選択してください。'); }
         return $fields[$target];
     }
@@ -216,6 +227,7 @@ class Drafts
             if ($field === 'use_image') { $draft['use_image'] = !empty($input['use_image']) && !empty($draft['image']); continue; }
             $value = Text::input(isset($input[$field]) ? $input[$field] : '', $field === 'body' ? 500000 : 20000, self::label($field));
             if ($field === 'tags') { $draft['tags'] = self::parseTags($value); continue; }
+            if ($field === 'slug') { $draft['slug'] = strtolower(trim($value)); continue; }
             $draft[$field] = $field === 'body' ? $value : ($field === 'text' ? $value : trim($value));
         }
         $draft['updated_at'] = gmdate('c');
@@ -224,7 +236,7 @@ class Drafts
 
     public static function label($field)
     {
-        $labels = array('text' => '本文', 'alt' => '画像の説明（代替テキスト）', 'title' => 'タイトル', 'body' => '本文', 'tags' => 'タグ');
+        $labels = array('text' => '本文', 'alt' => '画像の説明（代替テキスト）', 'title' => 'タイトル', 'body' => '本文', 'tags' => 'タグ', 'slug' => 'slug（Zennの記事URLの末尾。12〜50文字の英小文字・数字・-・_）');
         return isset($labels[$field]) ? $labels[$field] : $field;
     }
 
@@ -262,6 +274,7 @@ class Drafts
         };
         foreach (self::fields($target) as $field) {
             if ($field !== 'use_image' && $field !== 'tags' && $field !== 'alt') {
+                if (!isset($draft[$field]) || !is_string($draft[$field])) { throw new \RuntimeException(self::label($field) . 'を入力して保存してください。'); }
                 Text::input($draft[$field], 500000, self::label($field));
                 if (trim($draft[$field]) === '') { throw new \RuntimeException(self::label($field) . 'を入力してください。'); }
             }
@@ -283,6 +296,18 @@ class Drafts
             if (count($draft['tags']) < 1 || count($draft['tags']) > 5) { throw new \RuntimeException('Qiitaのタグは1〜5個にしてください。'); }
             foreach ($draft['tags'] as $tag) {
                 if (Text::graphemeCount($tag) > 64) { throw new \RuntimeException('Qiitaのタグを短くしてください。'); }
+            }
+            $requireUrls($draft['body'], '本文');
+        } elseif ($target === 'zenn') {
+            if (!preg_match('/^[a-z0-9_-]{12,50}$/D', $draft['slug'])) {
+                throw new \RuntimeException('Zennのslugは12〜50文字の英小文字・数字・-・_にしてください。');
+            }
+            if (!preg_match('/\A---\n(.*?)\n---\n/s', $draft['body'], $front) || !preg_match('/^title:\s*\S/m', $front[1])
+                || !preg_match('/^(?:emoji|type|topics):/m', $front[1])) {
+                throw new \RuntimeException('Zennの本文は front matter（---で囲んだ title・emoji・type・topics・published）から始めてください。');
+            }
+            if (!preg_match('/^published:\s*false\s*$/m', $front[1])) {
+                throw new \RuntimeException('Zennへは下書き（published: false）で送ります。front matter を published: false にしてください。');
             }
             $requireUrls($draft['body'], '本文');
         }

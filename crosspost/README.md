@@ -8,7 +8,7 @@
 | Bluesky | API（AT Protocol）。画像付き1投稿 | 選んだ記事すべて（日英なら1投稿に両方のURL） |
 | Mastodon | API。画像付き1投稿 | 選んだ記事すべて |
 | Qiita | API。**限定共有**で作成し、後で別に「公開する」 | 日本語の記事（無ければ英語） |
-| Zenn | 下書きだけ（front matter 付き Markdown） | 日本語の記事（無ければ英語） |
+| Zenn | GitHub 連携。連携リポジトリへ `articles/<slug>.md` を **published: false** でコミットし、後で別に「公開する」 | 日本語の記事（無ければ英語） |
 | itch.io devlog | 下書きだけ（英語のタイトルと短い本文） | 英語の記事（無ければ日本語）。技術ブログの記事には使わない |
 | Reddit | 下書きだけ（r/4Xgaming 向けのタイトルと本文） | 英語の記事（無ければ日本語）。技術ブログの記事には使わない |
 
@@ -54,6 +54,11 @@ PHP の実行アカウントとサーバー管理者だけが読み書きでき�
 - **Mastodon**: インスタンスの URL（`https://ホスト名`、パスなし）とアクセストークン（インスタンスの「設定 → 開発 →
   新規アプリ」でスコープ `write:statuses` と `write:media` を付けて作成）。接続確認は
   `GET /api/v1/accounts/verify_credentials`（`read:accounts` を含む `read` スコープが要る場合があります）。
+- **Zenn（GitHub 連携）**: Zenn の「GitHub からのデプロイ」で連携したリポジトリ（`所有者/名前`）、デプロイするブランチ
+  （空欄で `main`）、Zenn のユーザー名（`zenn.dev/` の後ろ）、GitHub の fine-grained personal access token（Repository access は
+  そのリポジトリだけ、Permissions は Contents: Read and write。Metadata: Read は自動で付きます）。接続確認は
+  `GET /repos/{所有者}/{名前}`（書き込み権限の有無も確かめる）と `GET /repos/{所有者}/{名前}/branches/{ブランチ}` で、何も書きません。
+  リポジトリは Zenn の形式（`articles/`・`books/` フォルダ）にしてください。
 - **Qiita**: アクセストークン（Qiita の「設定 → アプリケーション → 個人用アクセストークン」でスコープ `write_qiita` と
   `read_qiita` を付けて発行）。接続確認は `GET /api/v2/authenticated_user`、公開の前に記事を読むため `read_qiita` も
   付けてください。
@@ -74,7 +79,12 @@ PHP の実行アカウントとサーバー管理者だけが読み書きでき�
    出します。確認画面の「送信」で初めて1回だけ送信します。確認情報は利用者・下書きの内容・接続設定に署名で結び付け、
    20分で期限切れになります。確認後に下書きや設定を変えた場合は確認し直しです。送信直前に記事が公開中かを DB から
    読み直します。
-4. 下書きだけの連携先（Zenn・itch.io・Reddit）は「…をコピー」で本文をコピーして手で投稿し、投稿した URL を入れて
+4. Zenn は「送信」で `articles/<slug>.md` を新しく作るコミットを1件だけ行います（同じパスのファイルが既にあれば何も書かずに
+   止めます）。slug は記事 ID から作り（`_ja`/`_en` を除く）、12〜50文字の英小文字・数字・`-`・`_` で、Zenn の記事 URL
+   `https://zenn.dev/<ユーザー名>/articles/<slug>` の末尾になります。本文の front matter は `published: false` のまま送り、
+   Zenn のダッシュボードで内容を確かめてから「公開の確認へ」→「Zennで公開する」で、リポジトリのファイルを読み直して
+   front matter の `published` だけを `true` にしたコミットを行います（リポジトリ側で直した本文はそのまま残ります）。
+5. 下書きだけの連携先（itch.io・Reddit）は「…をコピー」で本文をコピーして手で投稿し、投稿した URL を入れて
    「投稿済みにする」を押します。同じ記事の下書きを二重に投稿しないための記録です。
 
 ### Bluesky
