@@ -446,6 +446,18 @@ function preflightArticle($article, $packagePath, $uid)
     }
 }
 
+/**
+ * Geeklog removes every newline from HTML article text when it displays it, so code in <pre> ran
+ * together on one line (2026-12-04, tech-001). Newlines inside <pre> become the character reference
+ * &#10;, which the display keeps and the browser shows as a line break. Text outside <pre> is unchanged.
+ */
+function importerKeepPreformattedNewlines($html)
+{
+    return preg_replace_callback('#(<pre\b[^>]*>)(.*?)(</pre>)#is', function ($match) {
+        return $match[1] . str_replace(array("\r\n", "\r", "\n"), '&#10;', $match[2]) . $match[3];
+    }, (string) $html);
+}
+
 function prepareArticleContent($article, $packagePath, $sid)
 {
     $articleImages = array();
@@ -475,8 +487,8 @@ function prepareArticleContent($article, $packagePath, $sid)
         $articleImages[] = array('source' => $source, 'name' => basename($relativePath), 'mime' => $mime, 'size' => $size, 'number' => $number);
     }
 
-    $intro = $article['introtext'];
-    $body = isset($article['bodytext']) ? $article['bodytext'] : '';
+    $intro = importerKeepPreformattedNewlines($article['introtext']);
+    $body = importerKeepPreformattedNewlines(isset($article['bodytext']) ? $article['bodytext'] : '');
     foreach ($articleImages as $image) {
         $number = $image['number'];
         $token = '[image' . $number . ']';
