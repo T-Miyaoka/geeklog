@@ -95,6 +95,11 @@ expect($payload['host'] === 'www.happa.bz' && $payload['urlList'] === array('htt
 expect(importerIndexNowPayload(array('https://evil.example/x'), str_repeat('a', 32), 'https://www.happa.bz') === null, 'No URL of this site sends nothing.');
 echo "PASS IndexNow sends only this site's URLs.\n";
 
+// Newlines inside <pre> survive Geeklog's display, which removes every newline from HTML text.
+$kept = importerKeepPreformattedNewlines("<p>a\nb</p><pre><code class=\"language-csharp\">x();\r\ny();\n</code></pre><PRE>z\nw</PRE>");
+expect($kept === "<p>a\nb</p><pre><code class=\"language-csharp\">x();&#10;y();&#10;</code></pre><PRE>z&#10;w</PRE>", 'pre newlines: ' . json_encode($kept));
+echo "PASS newlines inside <pre> become &#10;.\n";
+
 // Staged image copies are removed, also when the list is empty or a file is gone.
 $tmp = tempnam(sys_get_temp_dir(), 'happa-import-work-');
 importerRemoveFiles(array($tmp, '', $tmp . '-missing'));
