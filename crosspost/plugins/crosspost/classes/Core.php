@@ -509,12 +509,12 @@ class Image
 {
     const TYPES = array(IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png', IMAGETYPE_GIF => 'image/gif', IMAGETYPE_WEBP => 'image/webp');
 
-    /** The first article image images/articles/<sid>_1.<ext>, or null. */
-    public static function find($directory, $sid, $siteUrl)
+    /** Article image images/articles/<sid>_<number>.<ext> (the first one by default), or null. */
+    public static function find($directory, $sid, $siteUrl, $number = 1)
     {
-        if (!preg_match('/^[A-Za-z0-9_.\-]{1,128}$/D', $sid)) { return null; }
+        if (!preg_match('/^[A-Za-z0-9_.\-]{1,128}$/D', $sid) || (int) $number < 1 || (int) $number > 99) { return null; }
         foreach (array('jpg', 'jpeg', 'png', 'gif', 'webp', 'JPG', 'JPEG', 'PNG') as $ext) {
-            $name = $sid . '_1.' . $ext;
+            $name = $sid . '_' . (int) $number . '.' . $ext;
             $path = rtrim($directory, '/\\') . '/' . $name;
             if (is_file($path)) {
                 $info = @getimagesize($path);

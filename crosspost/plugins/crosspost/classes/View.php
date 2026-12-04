@@ -2,6 +2,7 @@
 namespace Happa\CrossPost;
 
 require_once __DIR__ . '/Targets.php';
+require_once __DIR__ . '/Drafts.php';
 
 class View
 {
@@ -49,7 +50,7 @@ class View
         $base = $h($m['base']); $token = self::token($m['token']);
         $out = '<link rel="stylesheet" href="' . $h($m['css']) . '"><main class="cp-shell">'
             . '<header class="cp-header"><p class="cp-kicker">HAPPA / CROSS-POST</p><h1>Cross-Post（外部連携）</h1>'
-            . '<p>公開中の開発者ブログ記事から、Bluesky・Mastodon・Qiita・Zenn・itch.io・Reddit 向けの下書きを作ります。'
+            . '<p>公開中の開発者ブログ・技術ブログの記事から、Bluesky・Mastodon・Qiita・Zenn・itch.io・Reddit 向けの下書きを作ります。'
             . '下書きを編集し、送信内容を確認してから送信します。自動では投稿しません。Zenn・itch.io・Reddit は下書きだけを作り、投稿は手作業です。</p></header>'
             . '<nav class="cp-nav"><a href="#select">記事を選ぶ</a><a href="#drafts">下書き</a><a href="#history">送信履歴</a><a href="#settings">接続設定</a></nav>';
         if ($m['message'] !== '') { $out .= '<div class="cp-notice" role="status">' . $h($m['message']) . '</div>'; }
@@ -68,7 +69,8 @@ class View
     {
         $h = array(__CLASS__, 'h');
         $out = '<section class="cp-panel" id="select"><h2>記事を選ぶ</h2>'
-            . '<p>Blog_ja・Blog_en の公開中の記事（新しい順に60件）から選びます。日英の対になる記事も含めると、両方の記事から下書きを作ります。</p>'
+            . '<p>開発者ブログ（Blog_ja・Blog_en）と技術ブログ（Tech_ja）の公開中の記事（新しい順に60件）から選びます。開発者ブログは日英の対になる記事も含めると、両方の記事から下書きを作ります。'
+            . '技術ブログの記事は日本語だけで、Qiita・Zenn には記事全体を Markdown に変換した下書きを作ります（itch.io・Reddit は対象外）。</p>'
             . '<form method="get" action="' . $base . '" class="cp-search"><label for="cp-q">タイトル・記事IDで検索</label>'
             . '<div><input id="cp-q" name="q" value="' . $h($m['search']) . '" maxlength="100"><button type="submit">検索</button></div></form>'
             . '<form method="post" action="' . $base . '#drafts">' . $token . self::hidden(array('action' => 'create_drafts'));
@@ -77,6 +79,7 @@ class View
             $out .= '<label for="cp-' . $name . '">' . $label . '</label><select id="cp-' . $name . '" name="' . $name . '"><option value="">選択してください</option>';
             foreach ($m['recent'] as $row) {
                 $out .= '<option value="' . $h($row['sid']) . '"' . ($selected === $row['sid'] ? ' selected' : '') . '>'
+                    . (isset($row['blog_topic']) && $row['blog_topic'] === 'Tech_ja' ? '［技術］' : '')
                     . $h(Text::plain($row['title'])) . ' / ' . $h($row['sid']) . '</option>';
             }
             $out .= '</select>';
@@ -106,6 +109,10 @@ class View
                     . ($article['image'] ? ' / 画像 ' . $h($article['image']['name']) . '（' . number_format($article['image']['bytes']) . 'バイト）' : ' / 画像なし') . '</p>';
             }
             foreach ($entry['targets'] as $target => $draft) { $out .= self::target($m, $base, $token, $key, $entry, $target, $draft); }
+            foreach (array_diff(Drafts::TARGETS, array_keys($entry['targets'])) as $target) {
+                $out .= '<article class="cp-target cp-na"><h3>' . $h(Targets::label($target)) . ' <span class="cp-badge cp-state-none">対象外</span></h3>'
+                    . '<p class="cp-hint">日本語だけの技術記事のため、この連携先の下書きは作りません。</p></article>';
+            }
             $out .= '<form method="post" action="' . $base . '#drafts" class="cp-delete">' . $token . self::hidden(array('action' => 'delete_draft', 'key' => $key))
                 . '<button type="submit" class="cp-secondary">この下書きを削除</button><span class="cp-hint">送信履歴は削除しません。</span></form></details>';
         }
@@ -141,6 +148,11 @@ class View
         }
         $out .= '<form method="post" action="' . $base . '#' . $id . '">' . $token . self::hidden(array('key' => $key, 'target' => $target));
         if ($target === 'reddit') { $out .= '<p class="cp-hint">投稿先 r/4Xgaming のルール（自己宣伝の頻度、フレア、開発者であることの表記など）を投稿前に必ず確認してください。</p>'; }
+        $tech = Drafts::isTech($entry['articles']);
+        if ($tech && ($target === 'qiita' || $target === 'zenn')) {
+            $out .= '<p class="cp-hint">技術記事の全文を Markdown に変換した下書きです。そのまま転載せず、手順とコードを中心に再構成してください。'
+                . '冒頭の掲載元の注記（Qiita には正規URLの設定がないため）は残し、ゲームの紹介は末尾の1〜2行までにしてください。</p>';
+        }
         if ($target === 'qiita') { $out .= '<p class="cp-hint">Qiitaへは限定共有で作成します。外部記事への誘導だけの投稿にならないよう、本文を書き足してから送信してください。タグは空白区切りで1〜5個です。</p>'; }
         if ($target === 'zenn') { $out .= '<p class="cp-hint">Zennの記事ファイル（front matter付き、published: false）です。リポジトリ連携またはZennのエディタへ貼り付けてください。</p>'; }
         foreach (Drafts::fields($target) as $field) {

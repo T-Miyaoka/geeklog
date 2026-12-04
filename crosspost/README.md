@@ -1,6 +1,6 @@
 # Cross-Post（外部連携、Geeklog 2.2.2）
 
-公開中の開発者ブログ記事（トピック `Blog_ja` / `Blog_en`）から、Bluesky・Mastodon・Qiita・Zenn・itch.io devlog・Reddit
+公開中の開発者ブログ記事（トピック `Blog_ja` / `Blog_en`）と技術ブログ記事（トピック `Tech_ja`、日本語のみ）から、Bluesky・Mastodon・Qiita・Zenn・itch.io devlog・Reddit
 向けの下書きを作るプラグインです。どの連携先も **下書き → 管理画面で確認・編集 → 明示的な送信** の順で、自動では投稿しません。
 
 | 連携先 | 送り方 | 送る記事 |
@@ -9,8 +9,8 @@
 | Mastodon | API。画像付き1投稿 | 選んだ記事すべて |
 | Qiita | API。**限定共有**で作成し、後で別に「公開する」 | 日本語の記事（無ければ英語） |
 | Zenn | 下書きだけ（front matter 付き Markdown） | 日本語の記事（無ければ英語） |
-| itch.io devlog | 下書きだけ（英語のタイトルと短い本文） | 英語の記事（無ければ日本語） |
-| Reddit | 下書きだけ（r/4Xgaming 向けのタイトルと本文） | 英語の記事（無ければ日本語） |
+| itch.io devlog | 下書きだけ（英語のタイトルと短い本文） | 英語の記事（無ければ日本語）。技術ブログの記事には使わない |
+| Reddit | 下書きだけ（r/4Xgaming 向けのタイトルと本文） | 英語の記事（無ければ日本語）。技術ブログの記事には使わない |
 
 X への告知は従来どおり X-Post（`xpost/`）で行います。このプラグインは X-Post のデータ・設定を読み書きしません。
 
@@ -60,9 +60,10 @@ PHP の実行アカウントとサーバー管理者だけが読み書きでき�
 
 ## 使い方
 
-1. 「記事を選ぶ」で記事を選びます（新しい順に60件、タイトル・記事IDで検索も可）。下書き・予約・非公開の記事は出ません。
+1. 「記事を選ぶ」で記事を選びます（`Blog_ja`・`Blog_en`・`Tech_ja` の新しい順に60件、タイトル・記事IDで検索も可。技術ブログの記事には
+   「［技術］」が付きます）。下書き・予約・非公開の記事は出ません。
    1件だけ選んで「対になる日英の記事も含める」にチェックすると、`…_ja` ⇔ `…_en` の公開中の記事も組にします。
-   2件選ぶ時は日本語と英語を1件ずつにします。
+   2件選ぶ時は日本語と英語を1件ずつにします。技術ブログの記事は1件だけで選びます（日英の組はなく、チェックは無視します）。
 2. 「下書きを作る」で6つの連携先の下書きを作ります。同じ記事を含む下書きが既にある時は作りません（作り直す時は
    その下書きを削除してから）。下書きの元にするのは次の内容です。
    - タイトル（HTML をテキストにしたもの）と正規 URL `https://www.happa.bz/article.php?story=<sid>`
@@ -100,6 +101,28 @@ PHP の実行アカウントとサーバー管理者だけが読み書きでき�
 送ってください。限定共有の記事を Qiita で確かめた後、「公開の確認へ」→「Qiitaで公開する」で
 `PATCH /api/v2/items/:id`（`private: false`）を送ります。PATCH の前に `GET /api/v2/items/:id` で記事を読み、Qiita 側で
 編集したタイトル・本文・タグをそのまま送ります（既に公開済みなら記録だけ更新）。公開後は限定共有に戻せません。
+
+### 技術ブログ（Tech_ja）の記事
+
+技術ブログ（トピック `Tech_ja`、表示名「技術ブログ」、日本語のみ）は C#/.NET の性能改善などの技術記事を Happa に先に掲載し、
+その後 Qiita へ転載するためのものです（2026-12-04 の決定）。Qiita 版はそのままの転載ではなく、手順とコードを中心に
+再構成したものにします。
+
+- **Qiita・Zenn**: 記事の導入文と本文の HTML 全体を Markdown に変換した下書きを作ります（`classes/Markdown.php`、
+  Geeklog・DOM・mbstring を使わない純粋な関数 `Markdown::convert()`）。
+  - 見出し h2〜h4 → `##`〜`####`、段落、`<br>` → 改行、ul/ol（入れ子・`start`）、
+    `<pre><code class="language-xxx">`（`lang-xxx` も可）→ 言語付きのフェンスコードブロック、インラインコード、リンク、
+    画像（サイトの絶対 URL にする）、表 → GFM の表、引用、`<hr>`、strong/b → `**`、em/i → `_`。その他のタグは外して
+    文字だけ残し、`script`・`style`・コメントは捨て、文字参照は戻します。地の文の `<` `>` は `\<` `\>` にします。
+  - 記事の画像タグ `[imageN]`（`_left` / `_right`、`[unscaledN]` も）は、`images/articles/<sid>_<N>.<拡張子>` が
+    あればその URL の画像、無ければ削除します。
+  - 本文の先頭に掲載元の注記を入れます（Qiita には正規 URL の設定がないため）:
+    `> この記事は [Happa 技術ブログ](<記事のURL>) に掲載した記事を、手順とコードを中心に再構成したものです。`
+    末尾は区切り線とゲームについての1行だけです。管理者は送信前に手順とコードを中心に再構成してください（画面にも表示）。
+  - Qiita のタグの既定は `C#` `.NET` `パフォーマンス` `ゲーム開発`（編集可）。Zenn は front matter の `type: "tech"`、
+    `topics: ["csharp", "dotnet", "performance"]` の後に同じ本文を置きます。
+- **Bluesky・Mastodon**: 開発者ブログと同じ短い投稿で、ハッシュタグは `#CSharp #dotnet #AshwindChronicle`。
+- **itch.io・Reddit**: 日本語だけの技術記事のため下書きを作らず、画面に「対象外」と表示します。
 
 ### Zenn・itch.io・Reddit（下書きだけ）
 
@@ -144,6 +167,7 @@ CA証明書」と同じです。PHP の cURL・json 拡張が必要です（mbst
 $env:CROSSPOST_TEST_DIR='C:\Share\Claude\work\crosspost\test'
 php -n crosspost/tests/run.php
 php -n crosspost/tests/controller.php
+php -n crosspost/tests/markdown.php
 ```
 
 `CROSSPOST_TEST_DIR` を省くと OS の一時フォルダの `crosspost-tests` を使います。
@@ -151,8 +175,11 @@ php -n crosspost/tests/controller.php
 - `run.php`: 説明の抽出、書記素・URL の数え方、各連携先の下書き、Bluesky の facet のバイト位置・画像・1,000,000バイト超の
   画像の省略、Mastodon の multipart・処理待ち・Idempotency-Key、Qiita の限定共有作成と公開（Qiita 側の編集を保つ）、
   成功・明確な拒否・結果不明・同時実行・重複送信の拒否、手動記録、確認情報の改変・期限・設定変更、秘密値の非表示。
+- `markdown.php`: HTML → Markdown 変換（言語付きのコードブロック、入れ子のリスト、表、画像、文字参照、引用など）と、
+  技術ブログの記事の下書き（掲載元の注記、本文、タグ、Zenn の `type: "tech"`、itch.io・Reddit を作らないこと）。
 - `controller.php`: 管理画面（`index.php`）を隔離したブートストラップで動かし、Root 以外の拒否、CSRF、設定の保存と
-  秘密値の非表示、下書きの作成、確認画面、改変・確認後の変更の拒否、手動記録、取り込み用の関数を確かめます。
+  秘密値の非表示、下書きの作成、確認画面、改変・確認後の変更の拒否、手動記録、技術ブログの記事（日英の組なし・対象外の表示）、
+  取り込み用の関数を確かめます。
   テスト用のブートストラップは本番サイトへ配置しないでください。
 
 ## 未確認事項
