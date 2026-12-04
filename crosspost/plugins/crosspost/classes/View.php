@@ -96,8 +96,16 @@ class View
         $h = array(__CLASS__, 'h');
         $out = '<section class="cp-panel" id="drafts"><h2>下書き</h2>';
         $drafts = $m['drafts'];
+        // 全ての連携先が対応済みになった下書きは表示しない（保存データには残す。2026-12-05、利用者の指示）。
+        $total = count($drafts);
+        $drafts = array_filter($drafts, function ($entry) use ($m) { return !self::completed($m['history'], $entry); });
+        $hidden = $total - count($drafts);
         uasort($drafts, function ($a, $b) { return strcmp($b['created_at'], $a['created_at']); });
-        if (!$drafts) { $out .= '<p class="cp-empty">下書きはまだありません。記事を選んで「下書きを作る」を押してください。</p>'; }
+        if (!$drafts) {
+            $out .= $hidden > 0
+                ? '<p class="cp-empty">対応中の下書きはありません。記事を選んで「下書きを作る」を押してください。</p>'
+                : '<p class="cp-empty">下書きはまだありません。記事を選んで「下書きを作る」を押してください。</p>';
+        }
         $shown = 0;
         foreach ($drafts as $key => $entry) {
             if (++$shown > 20) { $out .= '<p class="cp-hint">古い下書きは表示を省略しています（保存データには残っています）。</p>'; break; }
@@ -110,14 +118,26 @@ class View
                     . ($article['image'] ? ' / 画像 ' . $h($article['image']['name']) . '（' . number_format($article['image']['bytes']) . 'バイト）' : ' / 画像なし') . '</p>';
             }
             foreach ($entry['targets'] as $target => $draft) { $out .= self::target($m, $base, $token, $key, $entry, $target, $draft); }
-            foreach (array_diff(Drafts::TARGETS, array_keys($entry['targets'])) as $target) {
-                $out .= '<article class="cp-target cp-na"><h3>' . $h(Targets::label($target)) . ' <span class="cp-badge cp-state-none">対象外</span></h3>'
-                    . '<p class="cp-hint">日本語だけの技術記事のため、この連携先の下書きは作りません。</p></article>';
-            }
             $out .= '<form method="post" action="' . $base . '#drafts" class="cp-delete">' . $token . self::hidden(array('action' => 'delete_draft', 'key' => $key))
                 . '<button type="submit" class="cp-secondary">この下書きを削除</button><span class="cp-hint">送信履歴は削除しません。</span></form></details>';
         }
+        if ($hidden > 0) { $out .= '<p class="cp-hint">全ての連携先が対応済みの下書き ' . $hidden . ' 件は表示していません（送信履歴に残っています）。</p>'; }
         return $out . '</section>';
+    }
+
+    /**
+     * 下書きの全ての連携先が対応済みか。送信済み・手動で投稿済みの記録があり、Qiita・Zenn は公開まで済んだもの
+     * （限定共有・非公開で作成しただけのものは公開の操作が残るので対応中）。
+     */
+    public static function completed(array $history, array $entry)
+    {
+        if (empty($entry['targets'])) { return false; }
+        foreach ($entry['targets'] as $target => $draft) {
+            $state = History::state($history, $target, $draft['sids']);
+            if (!$state || $state['state'] !== 'sent') { return false; }
+            if (Targets::isTwoStep($target) && !empty($state['private']) && empty($state['manual'])) { return false; }
+        }
+        return true;
     }
 
     private static function target(array $m, $base, $token, $key, array $entry, $target, array $draft)

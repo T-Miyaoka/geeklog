@@ -101,7 +101,7 @@ $drafts = json_decode(file_get_contents($data . '/drafts.json'), true);
 $tech = $drafts['tech-1-alloc_ja'];
 expect(array_keys($tech['targets']) === array('bluesky', 'mastodon', 'qiita', 'zenn') && !isset($tech['articles']['tech-1-alloc_ja']['markdown'])
     && strpos($tech['targets']['qiita']['body'], "```csharp\nSpan<int> s;\n```") !== false, 'Tech drafts: pair checkbox ignored, full Markdown for Qiita');
-expect(substr_count($html, 'cp-state-none">対象外') === 2 && strpos($html, '［技術］C# の確保を減らす') !== false && strpos($html, '手順とコードを中心に再構成してください') !== false, 'itch.io and Reddit shown as not applicable');
+expect(strpos($html, '対象外</span>') === false && strpos($html, 'value="mark_posted"') === false && strpos($html, '［技術］C# の確保を減らす') !== false && strpos($html, '手順とコードを中心に再構成してください') !== false, 'itch.io and Reddit are not shown for a technical article');
 
 // The importer hook (functions.inc), loaded the way Geeklog loads an enabled plugin.
 mkdir($fixture . '/plugins/crosspost/language', 0750, true);

@@ -391,6 +391,29 @@ $zennHistory = array('zenn:x' => array('target' => 'zenn', 'sids' => $store->rea
 $html = View::render(array('base' => '/b', 'css' => 's.css', 'js' => '', 'token' => 't', 'message' => '', 'error' => '', 'search' => '', 'selected' => array(), 'recent' => array(),
     'drafts' => $store->read('drafts'), 'history' => $zennHistory, 'visible' => Store::visible($store->credentials()), 'ready' => array('zenn' => true), 'confirm' => null));
 check(strpos($html, 'value="publish_confirm"') !== false && strpos($html, '下書きで作成済み（非公開）') !== false, 'Unpublished Zenn article offers the publish confirmation');
+// Drafts whose targets are all done are hidden (2026-12-05).
+$draftSet = $store->read('drafts')[$key];
+$done = array();
+foreach ($draftSet['targets'] as $t => $d) {
+    $done[$t . ':done'] = array('target' => $t, 'sids' => $d['sids'], 'state' => 'sent', 'url' => 'https://example.com/' . $t, 'at' => gmdate('c'))
+        + (Targets::isTwoStep($t) ? array('private' => false, 'post_id' => 'p') : array()) + (Targets::isApi($t) ? array() : array('manual' => true));
+}
+check(View::completed($done, $draftSet), 'All targets sent or posted: draft completed');
+$partial = $done; $partial['zenn:done']['private'] = true;
+check(!View::completed($partial, $draftSet), 'Zenn created but not yet published: draft still open');
+$partial = $done; unset($partial['reddit:done']);
+check(!View::completed($partial, $draftSet), 'A target without a record: draft still open');
+$partial = $done; $partial['bluesky:done']['state'] = 'unknown';
+check(!View::completed($partial, $draftSet), 'An unresolved send: draft still open');
+$render = function (array $history) use ($store) {
+    return View::render(array('base' => '/b', 'css' => 's.css', 'js' => '', 'token' => 't', 'message' => '', 'error' => '', 'search' => '', 'selected' => array(), 'recent' => array(),
+        'drafts' => $store->read('drafts'), 'history' => $history, 'visible' => Store::visible($store->credentials()), 'ready' => array(), 'confirm' => null));
+};
+$html = $render($done);
+check(strpos($html, 'class="cp-draft"') === false && strpos($html, '対応済みの下書き 1 件は表示していません') !== false
+    && strpos($html, '対応中の下書きはありません') !== false && strpos($html, 'https://example.com/reddit') !== false, 'Completed draft hidden; history still listed');
+$html = $render($partial);
+check(substr_count($html, 'class="cp-draft"') === 1 && strpos($html, '表示していません') === false, 'Open draft still shown');
 Drafts::delete($store, $key);
 check($store->read('drafts') === array(), 'Draft deleted');
 check(!preg_match('/font-weight:\s*(?:bold|[6-9]00)/', file_get_contents(dirname(__DIR__) . '/public_html/admin/plugins/crosspost/style.css')), 'No bold font weight in the stylesheet');

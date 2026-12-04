@@ -90,6 +90,9 @@ Geeklog の設定フォームには加わらず、Geeklog の設定テーブル�
    front matter の `published` だけを `true` にしたコミットを行います（リポジトリ側で直した本文はそのまま残ります）。
 5. 下書きだけの連携先（itch.io・Reddit）は「…をコピー」で本文をコピーして手で投稿し、投稿した URL を入れて
    「投稿済みにする」を押します。同じ記事の下書きを二重に投稿しないための記録です。
+6. 下書きの全ての連携先が対応済み（送信済み・手動で投稿済み。Qiita・Zenn は公開まで済んだもの）になると、その下書きは
+   下書きの一覧に表示しなくなります（`drafts.json` には残り、送信履歴にも出ます）。結果不明・失敗・限定共有や非公開で
+   作成しただけの連携先が残る下書きは表示を続けます。
 
 ### Bluesky
 
@@ -136,7 +139,7 @@ Geeklog の設定フォームには加わらず、Geeklog の設定テーブル�
   - Qiita のタグの既定は `C#` `.NET` `パフォーマンス` `ゲーム開発`（編集可）。Zenn は front matter の `type: "tech"`、
     `topics: ["csharp", "dotnet", "performance"]` の後に同じ本文を置きます。
 - **Bluesky・Mastodon**: 開発者ブログと同じ短い投稿で、ハッシュタグは `#CSharp #dotnet #AshwindChronicle`。
-- **itch.io・Reddit**: 日本語だけの技術記事のため下書きを作らず、画面に「対象外」と表示します。
+- **itch.io・Reddit**: 日本語だけの技術記事のため下書きを作らず、画面にも出しません。
 
 ### Zenn・itch.io・Reddit（下書きだけ）
 
