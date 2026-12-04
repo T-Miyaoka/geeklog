@@ -179,15 +179,17 @@ function validateManifest($packagePath)
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/', $article['sid'])) {
             throw new RuntimeException('Article sid must contain only ASCII letters, numbers, underscores, and hyphens.');
         }
-        if (!in_array($article['topic'], array('Blog_ja', 'Blog_en'), true)) {
-            throw new RuntimeException('topic must be Blog_ja or Blog_en.');
+        // Topics and their languages: the developer blog (Blog_ja/Blog_en) and, since 2026-12-04,
+        // the Japanese technical blog Tech_ja (articles that are later cross-posted to Qiita).
+        $topicLanguages = array('Blog_ja' => 'ja', 'Blog_en' => 'en', 'Tech_ja' => 'ja');
+        if (!isset($topicLanguages[$article['topic']])) {
+            throw new RuntimeException('topic must be Blog_ja, Blog_en or Tech_ja.');
         }
         if (!in_array($article['language'], array('ja', 'en'), true)) {
             throw new RuntimeException('language must be ja or en.');
         }
-        if (($article['language'] === 'ja' && $article['topic'] !== 'Blog_ja') ||
-            ($article['language'] === 'en' && $article['topic'] !== 'Blog_en')) {
-            throw new RuntimeException('language and topic must match (ja/Blog_ja or en/Blog_en).');
+        if ($topicLanguages[$article['topic']] !== $article['language']) {
+            throw new RuntimeException('language and topic must match (ja/Blog_ja, en/Blog_en or ja/Tech_ja).');
         }
         if (isset($seenSid[$article['sid']]) || isset($seenLanguage[$article['language']])) {
             throw new RuntimeException('Article SIDs and languages must be unique within a package.');
@@ -365,7 +367,7 @@ function runCredentialCheck()
     $credentials = readCredentials();
     bootstrapGeeklogSafely();
     authenticateGeeklog($credentials);
-    foreach (array('Blog_ja', 'Blog_en') as $topicId) {
+    foreach (array('Blog_ja', 'Blog_en', 'Tech_ja') as $topicId) {
         try {
             topicAccessForImport($topicId, $_USER['uid']);
         } catch (Throwable $error) {
@@ -373,7 +375,7 @@ function runCredentialCheck()
         }
         importerLog('GEEKLOG_TOPIC_PERMISSION_SUCCEEDED: edit access verified for ' . $topicId . '.');
     }
-    importerLog('CREDENTIAL_CHECK_SUCCEEDED: Geeklog login, story.edit, and Blog_ja/Blog_en edit access verified; no article was created.');
+    importerLog('CREDENTIAL_CHECK_SUCCEEDED: Geeklog login, story.edit, and Blog_ja/Blog_en/Tech_ja edit access verified; no article was created.');
     fwrite(STDOUT, 'Credential check passed: Geeklog login and article/topic permissions verified. No article was created.' . PHP_EOL);
 }
 
