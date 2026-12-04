@@ -1,11 +1,26 @@
 <?php
 if (!defined('VERSION')) { http_response_code(404); exit; }
 require_once __DIR__ . '/config.php';
-global $_CONF, $LANG_CROSSPOST;
+global $_CONF, $LANG_CROSSPOST, $LANG_configsections, $LANG_configsubgroups, $LANG_tab, $LANG_fs, $LANG_confignames;
 require __DIR__ . '/language/' . (isset($_CONF['language']) && strpos($_CONF['language'], 'japanese') === 0 ? 'japanese_utf-8.php' : 'english.php');
 
 function plugin_chkVersion_crosspost() { global $_CROSSPOST_CONF; return $_CROSSPOST_CONF['version']; }
-function plugin_upgrade_crosspost() { return true; }
+function plugin_upgrade_crosspost() { require_once __DIR__ . '/install_defaults.php'; return plugin_initconfig_crosspost(); }
+/** On the configuration screen (Root only): registers the settings entry if missing and loads the panel script. */
+function plugin_getheadercode_crosspost()
+{
+    global $_CONF;
+    if (basename(isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '') !== 'configuration.php' || !SEC_inGroup('Root')) { return ''; }
+    crosspost_register_missing_configuration();
+    return '<script src="' . htmlspecialchars($_CONF['site_admin_url'] . '/plugins/crosspost/settings-embedded.js?v=20261204', ENT_QUOTES, 'UTF-8') . '" defer></script>';
+}
+// One-time, non-destructive registration for an installation made before the configuration entry existed.
+function crosspost_register_missing_configuration()
+{
+    if (!class_exists('config')) { return; }
+    require_once __DIR__ . '/install_defaults.php';
+    crosspost_ensure_configuration(config::get_instance());
+}
 // Uninstalling keeps data/crosspost (drafts, history, credentials) so duplicate protection survives a reinstall.
 function plugin_autouninstall_crosspost() { return array('tables' => array(), 'groups' => array(), 'features' => array()); }
 function plugin_getadminoption_crosspost()

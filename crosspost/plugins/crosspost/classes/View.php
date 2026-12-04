@@ -47,13 +47,14 @@ class View
 
     public static function render(array $m)
     {
+        $m += array('settings_url' => '/admin/configuration.php#crosspost');
         $h = array(__CLASS__, 'h');
         $base = $h($m['base']); $token = self::token($m['token']);
         $out = '<link rel="stylesheet" href="' . $h($m['css']) . '"><main class="cp-shell">'
             . '<header class="cp-header"><p class="cp-kicker">HAPPA / CROSS-POST</p><h1>Cross-Post（外部連携）</h1>'
             . '<p>公開中の開発者ブログ・技術ブログの記事から、Bluesky・Mastodon・Qiita・Zenn・itch.io・Reddit 向けの下書きを作ります。'
             . '下書きを編集し、送信内容を確認してから送信します。自動では投稿しません。Zenn は GitHub 連携のリポジトリへ非公開で送り、確認してから公開します。itch.io・Reddit は下書きだけを作り、投稿は手作業です。</p></header>'
-            . '<nav class="cp-nav"><a href="#select">記事を選ぶ</a><a href="#drafts">下書き</a><a href="#history">送信履歴</a><a href="#settings">接続設定</a></nav>';
+            . '<nav class="cp-nav"><a href="#select">記事を選ぶ</a><a href="#drafts">下書き</a><a href="#history">送信履歴</a><a href="' . $h($m['settings_url']) . '">接続設定（コンフィギュレーション）</a></nav>';
         if ($m['message'] !== '') { $out .= '<div class="cp-notice" role="status">' . $h($m['message']) . '</div>'; }
         if ($m['error'] !== '') { $out .= '<div class="cp-notice cp-error" role="alert">' . $h($m['error']) . '</div>'; }
         if (!empty($m['confirm'])) { $out .= self::confirmation($m, $base, $token); }
@@ -61,7 +62,6 @@ class View
         $out .= self::drafts($m, $base, $token);
         $out .= self::unresolved($m, $base, $token);
         $out .= self::history($m);
-        $out .= self::settings($m, $base, $token);
         if (!empty($m['js'])) { $out .= '<script src="' . $h($m['js']) . '" defer></script>'; }
         return $out . '</main>';
     }
@@ -186,7 +186,7 @@ class View
         $out .= '<div class="cp-actions"><button type="submit" name="action" value="save_draft" class="cp-secondary">保存</button>';
         if ($api) {
             $out .= '<button type="submit" name="action" value="confirm" formaction="' . $base . '#confirm"' . ($ready ? '' : ' disabled') . '>保存して送信内容を確認</button>';
-            if (!$ready) { $out .= '<span class="cp-hint">接続設定がないため送信できません。</span>'; }
+            if (!$ready) { $out .= '<span class="cp-hint">接続設定がないため送信できません（<a href="' . $h($m['settings_url']) . '">コンフィギュレーションの Cross-Post</a> で設定してください）。</span>'; }
         }
         $out .= '</div></form>';
         if (!$api) {
@@ -270,41 +270,49 @@ class View
         return $out . '</ul></section>';
     }
 
-    private static function settings(array $m, $base, $token)
+    const SETTINGS = array(
+        'bluesky' => array('Bluesky', array('handle' => array('ハンドル（例: example.bsky.social）', false), 'app_password' => array('アプリパスワード', true),
+            'pds' => array('PDSのURL（空欄で https://bsky.social）', false))),
+        'mastodon' => array('Mastodon', array('instance' => array('インスタンスのURL（例: https://mastodon.social）', false),
+            'access_token' => array('アクセストークン（write:statuses と write:media）', true))),
+        'qiita' => array('Qiita', array('access_token' => array('アクセストークン（write_qiita と read_qiita）', true))),
+        'zenn' => array('Zenn（GitHub連携）', array('repository' => array('Zennと連携したGitHubリポジトリ（例: T-Miyaoka/zenn-articles）', false),
+            'branch' => array('デプロイするブランチ（空欄で main）', false), 'zenn_user' => array('Zennのユーザー名（zenn.dev/ の後ろ）', false),
+            'github_token' => array('GitHubのトークン（fine-grained、このリポジトリだけ・Contents: Read and write）', true))),
+    );
+
+    /**
+     * One service's settings, shown inside Geeklog's configuration screen (Cross-Post tab of that
+     * service) through settings.php?embedded=1. Secrets are never echoed: only set / not set.
+     */
+    public static function settingsPage(array $m)
     {
         $h = array(__CLASS__, 'h');
-        $v = $m['visible'];
-        $out = '<section class="cp-panel" id="settings"><h2>接続設定</h2>'
-            . '<p>認証情報はサイトの非公開データフォルダ（data/crosspost/credentials.json）に保存します。保存済みの秘密値は伏字で表示し、空欄のまま保存すると以前の値を保ちます。'
-            . '「接続確認」は保存済みの設定でアカウント情報を読むだけで、投稿はしません。</p>';
-        $forms = array(
-            'bluesky' => array('Bluesky', array('handle' => array('ハンドル（例: example.bsky.social）', false), 'app_password' => array('アプリパスワード', true),
-                'pds' => array('PDSのURL（空欄で https://bsky.social）', false))),
-            'mastodon' => array('Mastodon', array('instance' => array('インスタンスのURL（例: https://mastodon.social）', false),
-                'access_token' => array('アクセストークン（write:statuses と write:media）', true))),
-            'qiita' => array('Qiita', array('access_token' => array('アクセストークン（write_qiita と read_qiita）', true))),
-            'zenn' => array('Zenn（GitHub連携）', array('repository' => array('Zennと連携したGitHubリポジトリ（例: T-Miyaoka/zenn-articles）', false),
-                'branch' => array('デプロイするブランチ（空欄で main）', false), 'zenn_user' => array('Zennのユーザー名（zenn.dev/ の後ろ）', false),
-                'github_token' => array('GitHubのトークン（fine-grained、このリポジトリだけ・Contents: Read and write）', true))),
-        );
-        foreach ($forms as $target => $form) {
-            $out .= '<div class="cp-setting" id="settings-' . $target . '"><h3>' . $h($form[0]) . ' <span class="cp-badge">'
-                . (!empty($m['ready'][$target]) ? '設定済み' : '未設定') . '</span></h3>'
-                . '<form method="post" action="' . $base . '#settings-' . $target . '" autocomplete="off">' . $token . self::hidden(array('action' => 'settings', 'target' => $target));
-            foreach ($form[1] as $field => $spec) {
-                $fid = 'cp-set-' . $target . '-' . $field;
-                if ($spec[1]) {
-                    $out .= '<label for="' . $fid . '">' . $h($spec[0]) . ' <span class="cp-hint">' . (!empty($v[$target][$field]) ? '設定済み' : '未設定') . '</span></label>'
-                        . '<input id="' . $fid . '" type="password" name="' . $field . '" value=""' . (!empty($v[$target][$field]) ? ' placeholder="••••••••"' : '')
-                        . ' autocomplete="new-password" maxlength="1024">';
-                } else {
-                    $out .= '<label for="' . $fid . '">' . $h($spec[0]) . '</label><input id="' . $fid . '" name="' . $field . '" value="' . $h($v[$target][$field]) . '" maxlength="300">';
-                }
+        $target = $m['target'];
+        if (!isset(self::SETTINGS[$target])) { throw new \RuntimeException('連携先を選択してください。'); }
+        $form = self::SETTINGS[$target];
+        $base = $h($m['base']); $token = self::token($m['token']); $v = $m['visible'];
+        $out = '<link rel="stylesheet" href="' . $h($m['css']) . '"><main class="cp-shell cp-settings-shell">'
+            . '<header class="cp-config-header"><p>' . $h($form[0]) . ' の接続設定です（状態: ' . (!empty($m['ready']) ? '設定済み' : '未設定') . '）。'
+            . '認証情報はサイトの非公開データフォルダ（data/crosspost/credentials.json）に保存し、保存済みの秘密値は伏字で表示します。空欄のまま保存すると以前の値を保ちます。'
+            . '「接続確認」は保存済みの設定でアカウント情報を読むだけで、投稿はしません。</p></header>';
+        if ($m['message'] !== '') { $out .= '<div class="cp-notice" role="status">' . $h($m['message']) . '</div>'; }
+        if ($m['error'] !== '') { $out .= '<div class="cp-notice cp-error" role="alert">' . $h($m['error']) . '</div>'; }
+        $out .= '<section class="cp-setting" id="settings"><form method="post" action="' . $base . '" autocomplete="off">' . $token
+            . self::hidden(array('action' => 'settings', 'target' => $target));
+        foreach ($form[1] as $field => $spec) {
+            $fid = 'cp-set-' . $target . '-' . $field;
+            if ($spec[1]) {
+                $out .= '<label for="' . $fid . '">' . $h($spec[0]) . ' <span class="cp-hint">' . (!empty($v[$target][$field]) ? '設定済み' : '未設定') . '</span></label>'
+                    . '<input id="' . $fid . '" type="password" name="' . $field . '" value=""' . (!empty($v[$target][$field]) ? ' placeholder="••••••••"' : '')
+                    . ' autocomplete="new-password" maxlength="1024">';
+            } else {
+                $out .= '<label for="' . $fid . '">' . $h($spec[0]) . '</label><input id="' . $fid . '" name="' . $field . '" value="' . $h($v[$target][$field]) . '" maxlength="300">';
             }
-            $out .= '<div class="cp-actions"><button type="submit">保存</button></div></form>'
-                . '<form method="post" action="' . $base . '#settings-' . $target . '">' . $token . self::hidden(array('action' => 'check', 'target' => $target))
-                . '<button type="submit" class="cp-secondary"' . (!empty($m['ready'][$target]) ? '' : ' disabled') . '>接続確認</button></form></div>';
         }
-        return $out . '</section>';
+        $out .= '<button type="submit" data-primary="1">保存</button></form>'
+            . '<form method="post" action="' . $base . '">' . $token . self::hidden(array('action' => 'check', 'target' => $target))
+            . '<button type="submit" class="cp-secondary"' . (!empty($m['ready']) ? '' : ' disabled') . '>接続確認</button></form></section></main>';
+        return $out;
     }
 }
