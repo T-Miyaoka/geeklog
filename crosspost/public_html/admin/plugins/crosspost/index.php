@@ -79,7 +79,7 @@ try {
         } elseif ($action === 'save_draft' || $action === 'confirm') {
             $key = cp_input($_POST, 'key', 300); $target = Targets::check(cp_input($_POST, 'target', 20)); $open = $key;
             $input = array();
-            foreach (Drafts::fields($target) as $field) { $input[$field] = cp_input($_POST, $field, 200000); }
+            foreach (Drafts::fields($target) as $field) { $input[$field] = cp_input($_POST, $field, 500000); }
             $draft = Drafts::update($store, $key, $target, $input);
             $message = '下書きを保存しました。';
             if ($action === 'confirm') {

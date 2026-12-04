@@ -25,6 +25,8 @@ function DB_query($sql)
             'introtext' => '<p>この記事は、これから開発したい内容を紹介する構想の記事です。</p><p>テストの記事です。</p>[image1]'),
         array('sid' => 'devblog-1-test_en', 'title' => 'Devlog #1 — Test', 'date' => '2026-11-29 12:00:00', 'blog_topic' => 'Blog_en',
             'introtext' => '<p>A test article.</p>'),
+        array('sid' => 'tech-1-alloc_ja', 'title' => 'C# の確保を減らす', 'date' => '2026-12-03 12:00:00', 'blog_topic' => 'Tech_ja',
+            'introtext' => '<p>確保を減らしました。</p>', 'bodytext' => '<h2>手順</h2><pre><code class="language-csharp">Span&lt;int&gt; s;</code></pre>'),
     );
     if (preg_match("/s\\.sid='([^']*)'/", $sql, $match)) {
         $rows = array_values(array_filter($rows, function ($row) use ($match) { return $row['sid'] === $match[1]; }));

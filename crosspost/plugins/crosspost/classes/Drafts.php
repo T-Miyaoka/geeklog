@@ -12,6 +12,12 @@ class Drafts
     const TAGS = '#AshwindChronicle #gamedev';
     const QIITA_TAGS = array('GameDev', 'CSharp');
     const ZENN_TOPICS = array('gamedev', 'csharp');
+    // Technical blog (Tech_ja, 2026-12-04): full-body Markdown for Qiita/Zenn, no itch.io/Reddit.
+    const TECH_TAGS = '#CSharp #dotnet #AshwindChronicle';
+    const TECH_QIITA_TAGS = array('C#', '.NET', 'パフォーマンス', 'ゲーム開発');
+    const TECH_ZENN_TOPICS = array('csharp', 'dotnet', 'performance');
+    const TARGETS = array('bluesky', 'mastodon', 'qiita', 'zenn', 'itch', 'reddit');
+    const NOT_FOR_TECH = array('itch', 'reddit');
     const BLUESKY_LIMIT = 300;
     const MASTODON_LIMIT = 500;
 
@@ -55,17 +61,17 @@ class Drafts
     private static function optional($text) { return $text === '' ? null : $text; }
 
     /** Short post for Bluesky (graphemes) and Mastodon (code points, URL = 23). */
-    public static function shortText(array $articles, $limit, callable $count)
+    public static function shortText(array $articles, $limit, callable $count, $tags = self::TAGS)
     {
         if (count($articles) === 1) {
             $a = $articles[0];
-            $compose = function ($p) use ($a) { return self::lines(array($p['title'], '', self::optional($p['desc']), '', $a['url'], '', self::TAGS)); };
+            $compose = function ($p) use ($a, $tags) { return self::lines(array($p['title'], '', self::optional($p['desc']), '', $a['url'], '', $tags)); };
             $text = Text::fit($compose, array('title' => $a['title'], 'desc' => $a['description']), array('desc', 'title'), $limit, $count);
         } else {
             list($a, $b) = $articles;
-            $compose = function ($p) use ($a, $b) {
+            $compose = function ($p) use ($a, $b, $tags) {
                 return self::lines(array(self::optional($p['t0']), self::optional($p['d0']), $a['url'], '',
-                    self::optional($p['t1']), self::optional($p['d1']), $b['url'], '', self::TAGS));
+                    self::optional($p['t1']), self::optional($p['d1']), $b['url'], '', $tags));
             };
             $parts = array('t0' => $a['title'], 't1' => $b['title'], 'd0' => $a['description'], 'd1' => $b['description']);
             $text = Text::fit($compose, $parts, array('d1', 'd0', 't1', 't0'), $limit, $count);
@@ -76,7 +82,9 @@ class Drafts
     public static function build(array $articles)
     {
         $targets = array();
-        foreach (array('bluesky', 'mastodon', 'qiita', 'zenn', 'itch', 'reddit') as $target) {
+        $tech = self::isTech($articles);
+        foreach (self::TARGETS as $target) {
+            if ($tech && in_array($target, self::NOT_FOR_TECH, true)) { continue; }
             $sids = self::targetSids($articles, $target);
             $own = self::pick($articles, $sids);
             $withImage = self::image($own);
@@ -86,12 +94,16 @@ class Drafts
             if ($target === 'bluesky' || $target === 'mastodon') {
                 $isBluesky = $target === 'bluesky';
                 $text = $isBluesky
-                    ? self::shortText($own, self::BLUESKY_LIMIT, array(Text::class, 'graphemeCount'))
-                    : self::shortText($own, self::MASTODON_LIMIT, array(Text::class, 'mastodonLength'));
+                    ? self::shortText($own, self::BLUESKY_LIMIT, array(Text::class, 'graphemeCount'), $tech ? self::TECH_TAGS : self::TAGS)
+                    : self::shortText($own, self::MASTODON_LIMIT, array(Text::class, 'mastodonLength'), $tech ? self::TECH_TAGS : self::TAGS);
                 $draft = $common + array('text' => $text, 'alt' => $withImage ? Text::truncate($withImage['title'], 1000) : '',
                     'use_image' => $image !== null, 'image' => $image ? $image['name'] : '');
                 if ($isBluesky) { $draft['langs'] = array_values(array_unique(array_column($own, 'lang'))); }
                 else { $draft['language'] = $first['lang']; $draft['idempotency_key'] = bin2hex(random_bytes(16)); }
+            } elseif ($tech && $target === 'qiita') {
+                $draft = $common + array('title' => $first['title'], 'body' => self::techBody($first), 'tags' => self::TECH_QIITA_TAGS);
+            } elseif ($tech && $target === 'zenn') {
+                $draft = $common + array('body' => self::zennFront($first['title'], 'tech', self::TECH_ZENN_TOPICS) . self::techBody($first));
             } elseif ($target === 'qiita') {
                 $body = self::lines(array(self::optional($first['description']), '',
                     $image ? '![' . self::markdownText($first['title']) . '](' . $image['url'] . ')' : null, $image ? '' : null,
@@ -99,8 +111,7 @@ class Drafts
                     '[' . self::markdownText($first['title']) . '](' . $first['url'] . ')')) . "\n";
                 $draft = $common + array('title' => $first['title'], 'body' => $body, 'tags' => self::QIITA_TAGS);
             } elseif ($target === 'zenn') {
-                $front = "---\ntitle: \"" . self::yamlString($first['title']) . "\"\nemoji: \"🎮\"\ntype: \"idea\"\ntopics: [\""
-                    . implode('", "', self::ZENN_TOPICS) . "\"]\npublished: false\n---\n\n";
+                $front = self::zennFront($first['title'], 'idea', self::ZENN_TOPICS);
                 $body = self::lines(array(self::optional($first['description']), '',
                     $image ? '![' . self::markdownText($first['title']) . '](' . $image['url'] . ')' : null, $image ? '' : null,
                     ($first['lang'] === 'ja' ? '開発者ブログの記事: ' : 'Developer blog: ') . '[' . self::markdownText($first['title']) . '](' . $first['url'] . ')'));
@@ -115,6 +126,31 @@ class Drafts
             $targets[$target] = $draft;
         }
         return $targets;
+    }
+
+    public static function isTech(array $articles)
+    {
+        foreach ($articles as $article) { if (isset($article['kind']) && $article['kind'] === 'tech') { return true; } }
+        return false;
+    }
+
+    public static function zennFront($title, $type, array $topics)
+    {
+        return "---\ntitle: \"" . self::yamlString($title) . "\"\nemoji: \"🎮\"\ntype: \"" . $type . "\"\ntopics: [\""
+            . implode('", "', $topics) . "\"]\npublished: false\n---\n\n";
+    }
+
+    /**
+     * Qiita/Zenn body of a technical article: the origin note (Qiita has no canonical setting),
+     * the whole article as Markdown for the administrator to restructure around steps and code,
+     * and one line about the game.
+     */
+    public static function techBody(array $article)
+    {
+        $site = preg_match('~^(https?://[^/]+)~', $article['url'], $m) ? $m[1] : '';
+        return '> この記事は [Happa 技術ブログ](' . $article['url'] . ') に掲載した記事を、手順とコードを中心に再構成したものです。' . "\n\n"
+            . rtrim(isset($article['markdown']) ? $article['markdown'] : '') . "\n\n---\n\n"
+            . '筆者は個人開発のゲーム「[Ashwind Chronicle](' . $site . '/)」を C# で作っています。' . "\n";
     }
 
     public static function markdownText($text) { return str_replace(array('\\', '[', ']'), array('\\\\', '\\[', '\\]'), $text); }
@@ -135,7 +171,8 @@ class Drafts
         if (count($articles) < 1 || count($articles) > 2) { throw new \RuntimeException('記事を1件、または日英の2件選択してください。'); }
         $key = self::setKey(array_column($articles, 'sid'));
         $entry = array('sids' => array_column($articles, 'sid'), 'created_at' => gmdate('c'), 'articles' => array(), 'targets' => self::build($articles));
-        foreach ($articles as $article) { $entry['articles'][$article['sid']] = $article; }
+        // The converted Markdown is only needed for the drafts above; it is not kept twice.
+        foreach ($articles as $article) { unset($article['markdown']); $entry['articles'][$article['sid']] = $article; }
         return $store->locked(function () use ($store, $key, $entry) {
             $drafts = $store->read('drafts');
             if (self::existing($drafts, $entry['sids']) !== null) { return null; }
@@ -177,7 +214,7 @@ class Drafts
     {
         foreach (self::fields($target) as $field) {
             if ($field === 'use_image') { $draft['use_image'] = !empty($input['use_image']) && !empty($draft['image']); continue; }
-            $value = Text::input(isset($input[$field]) ? $input[$field] : '', $field === 'body' ? 200000 : 20000, self::label($field));
+            $value = Text::input(isset($input[$field]) ? $input[$field] : '', $field === 'body' ? 500000 : 20000, self::label($field));
             if ($field === 'tags') { $draft['tags'] = self::parseTags($value); continue; }
             $draft[$field] = $field === 'body' ? $value : ($field === 'text' ? $value : trim($value));
         }
@@ -225,7 +262,7 @@ class Drafts
         };
         foreach (self::fields($target) as $field) {
             if ($field !== 'use_image' && $field !== 'tags' && $field !== 'alt') {
-                Text::input($draft[$field], 200000, self::label($field));
+                Text::input($draft[$field], 500000, self::label($field));
                 if (trim($draft[$field]) === '') { throw new \RuntimeException(self::label($field) . 'を入力してください。'); }
             }
         }

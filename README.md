@@ -9,7 +9,7 @@ Happa サイト（Geeklog 2.2.2）で使っている独自プラグインと、G
 | `backlog/` | Backlog（作業履歴チケット）と JSON API（`api.php`）。`client/` はクライアント（サーバーへは配置しない） | `plugins/backlog/`、`public_html/admin/plugins/backlog/` |
 | `downloads/` | Downloads プラグインの変更（公開ページ・登録画面） | `plugins/downloads/`、`public_html/downloads/`、`public_html/admin/plugins/downloads/` |
 | `xpost/` | X 自動投稿 | `plugins/xpost/`、`public_html/admin/plugins/xpost/` |
-| `crosspost/` | Cross-Post（外部連携）。ブログ記事から Bluesky・Mastodon・Qiita・Zenn・itch.io・Reddit 向けの下書きを作り、確認して送信 | `plugins/crosspost/`、`public_html/admin/plugins/crosspost/` |
+| `crosspost/` | Cross-Post（外部連携）。開発者ブログ・技術ブログ（Tech_ja）の記事から Bluesky・Mastodon・Qiita・Zenn・itch.io・Reddit 向けの下書きを作り、確認して送信 | `plugins/crosspost/`、`public_html/admin/plugins/crosspost/` |
 | `happa-article-inbox/` | 記事・Backlog 取り込み（CLI、タスクスケジューラーで実行） | `<site>\happa-article-inbox\`（public_html の外） |
 | `happa-ga4-report/` | GA4 の記事別閲覧数・滞在時間の日次取得（CLI、タスクスケジューラーで毎日 06:00） | `<site>\happa-ga4-report\`（public_html の外） |
 | `happa-sitemap/` | `sitemap.xml` を公開中の記事から作り直す（CLI、記事取り込みが取り込み後と 1 日 1 回起動） | `<site>\happa-sitemap\`（public_html の外） |

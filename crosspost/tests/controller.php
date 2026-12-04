@@ -74,6 +74,16 @@ expect(strpos($html, '投稿されていないことを確認してチェック'
 $html = run('delete', array('action' => 'delete_draft', 'key' => $key) + $token);
 expect(strpos($html, '下書きを削除しました') !== false && count(history()) === 2, 'Deleting drafts keeps the history');
 
+// Technical blog (Tech_ja): no ja/en pair, no itch.io/Reddit, full Markdown for Qiita/Zenn.
+$html = run('tech_mixed', array('action' => 'create_drafts', 'sid' => 'tech-1-alloc_ja', 'second_sid' => 'devblog-1-test_en') + $token);
+expect(strpos($html, '技術ブログの記事は1件だけで選んでください') !== false, 'A technical article cannot be paired with a blog article');
+$html = run('tech', array('action' => 'create_drafts', 'sid' => 'tech-1-alloc_ja', 'second_sid' => '', 'pair' => '1') + $token);
+$drafts = json_decode(file_get_contents($data . '/drafts.json'), true);
+$tech = $drafts['tech-1-alloc_ja'];
+expect(array_keys($tech['targets']) === array('bluesky', 'mastodon', 'qiita', 'zenn') && !isset($tech['articles']['tech-1-alloc_ja']['markdown'])
+    && strpos($tech['targets']['qiita']['body'], "```csharp\nSpan<int> s;\n```") !== false, 'Tech drafts: pair checkbox ignored, full Markdown for Qiita');
+expect(substr_count($html, 'cp-state-none">対象外') === 2 && strpos($html, '［技術］C# の確保を減らす') !== false && strpos($html, '手順とコードを中心に再構成してください') !== false, 'itch.io and Reddit shown as not applicable');
+
 // The importer hook (functions.inc), loaded the way Geeklog loads an enabled plugin.
 mkdir($fixture . '/plugins/crosspost/language', 0750, true);
 foreach (array('functions.inc', 'config.php', 'language/japanese_utf-8.php', 'language/english.php') as $file) { copy($base . '/plugins/crosspost/' . $file, $fixture . '/plugins/crosspost/' . $file); }
