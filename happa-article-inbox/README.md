@@ -201,3 +201,10 @@ an import. See `happa-sitemap/README.md`.
 鍵は取り込みのフォルダーの `indexnow-key.txt`（32 桁の 16 進数）で、同じ鍵を `public_html/<鍵>.txt` として公開する（検索エンジンはこのファイルで鍵を確かめる）。
 どちらかが無いか一致しなければ何も送らない。送信の失敗はログ（`INDEXNOW_FAILED`）に残すだけで、取り込みは失敗にしない。
 一度にまとめて送る時は、取り込みのフォルダーに `indexnow-requested`（1 行 1 URL）を置くと、次の空の実行で送って消す。
+
+## 技術ブログ（Tech_ja、2026-12-04）
+
+トピックは `Blog_ja`（ja）・`Blog_en`（en）に加えて `Tech_ja`（技術ブログ、ja のみ）を受け付ける。技術記事は日本語だけの 1 記事のパッケージで、
+トップページにも載り（新しい記事は常にトップ掲載）、`announce_on_x` / `x_image_post` で X に告知できる。告知文のハッシュタグはパッケージの文面で決める
+（技術記事は `#CSharp #dotnet #AshwindChronicle` など）。Geeklog に `Tech_ja` トピックが無いか、取り込み用アカウントが編集できない場合は、そのパッケージは保存前に失敗する。
+Qiita への連携は外部連携プラグイン（`crosspost`）で行う。
