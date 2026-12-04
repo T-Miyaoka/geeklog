@@ -127,9 +127,8 @@ rejects(function () use ($store) { $store->configure('mastodon', array('instance
 rejects(function () use ($store) { $store->configure('mastodon', array('access_token' => "with space")); }, 'Token with whitespace rejected');
 rejects(function () use ($store) { $store->configure('x', array()); }, 'Unknown target rejected');
 check(!Store::ready($store->credentials(), 'mastodon') && Store::ready($store->credentials(), 'bluesky'), 'Ready only with complete settings');
-$html = View::render(array('base' => '/admin/plugins/crosspost/index.php', 'css' => 's.css', 'js' => '', 'token' => 't', 'message' => '', 'error' => '',
-    'search' => '', 'selected' => array(), 'recent' => array(), 'drafts' => array(), 'history' => array(), 'visible' => Store::visible($store->credentials()),
-    'ready' => array('bluesky' => true, 'mastodon' => false, 'qiita' => false), 'confirm' => null));
+$html = View::settingsPage(array('target' => 'bluesky', 'token' => 't', 'message' => '', 'error' => '', 'base' => '/s?embedded=1&target=bluesky', 'css' => 'c.css',
+    'visible' => Store::visible($store->credentials()), 'ready' => true));
 check(strpos($html, 'abcd-efgh') === false && strpos($html, 'placeholder="••••••••"') !== false && strpos($html, 'value="example.bsky.social"') !== false, 'Settings form masks secrets');
 
 // --- Confirmation ---
@@ -382,8 +381,11 @@ $html = View::render(array('base' => '/admin/plugins/crosspost/index.php', 'css'
     'ready' => array('bluesky' => false, 'mastodon' => false, 'qiita' => false, 'zenn' => false), 'confirm' => null));
 check(substr_count($html, 'value="confirm" formaction="/admin/plugins/crosspost/index.php#confirm" disabled') === 4, 'Send disabled without settings');
 check(substr_count($html, 'value="mark_posted"') === 2 && strpos($html, 'r/4Xgaming') !== false && strpos($html, 'cp-copy') !== false, 'Draft-only targets offer copy and manual record');
-check(strpos($html, 'name="slug" value="') !== false && strpos($html, 'id="settings-zenn"') !== false && strpos($html, 'name="github_token" value=""') !== false
-    && strpos($html, 'name="repository"') !== false, 'Zenn slug field and GitHub settings form are shown');
+check(strpos($html, 'name="slug" value="') !== false && strpos($html, 'name="github_token"') === false, 'Zenn slug field shown; settings are not on the main page');
+$page = View::settingsPage(array('target' => 'zenn', 'token' => 't', 'message' => '', 'error' => '', 'base' => '/s?embedded=1&target=zenn', 'css' => 'c.css',
+    'visible' => Store::visible($store->credentials()), 'ready' => false));
+check(strpos($page, 'name="github_token" value=""') !== false && strpos($page, 'name="repository"') !== false && strpos($page, 'name="handle"') === false
+    && strpos($page, 'disabled>接続確認') !== false, 'Zenn settings page: GitHub fields only; check disabled until saved');
 $zennHistory = array('zenn:x' => array('target' => 'zenn', 'sids' => $store->read('drafts')[$key]['targets']['zenn']['sids'], 'state' => 'sent', 'private' => true,
     'post_id' => 'slug-for-test-1', 'url' => 'https://zenn.dev/happa/articles/slug-for-test-1', 'at' => gmdate('c')));
 $html = View::render(array('base' => '/b', 'css' => 's.css', 'js' => '', 'token' => 't', 'message' => '', 'error' => '', 'search' => '', 'selected' => array(), 'recent' => array(),

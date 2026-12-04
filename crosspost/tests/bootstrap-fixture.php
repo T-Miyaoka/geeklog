@@ -8,7 +8,7 @@ $_CONF = array('path' => dirname(__DIR__) . '/', 'path_html' => __DIR__ . '/', '
 $_TABLES = array('stories' => 'test_stories', 'topics' => 'test_topics', 'topic_assignments' => 'test_topic_assignments');
 $post = getenv('CROSSPOST_POST');
 $_SERVER['REQUEST_METHOD'] = $post ? 'POST' : 'GET';
-$_GET = array();
+$_GET = json_decode((string) getenv('CROSSPOST_GET'), true) ?: array();
 $_POST = $post ? json_decode($post, true) : array();
 // The controller test runs with php -n; a send must never reach a real service from here.
 if (function_exists('curl_init')) { fwrite(STDERR, "Run the controller fixture with php -n (no cURL).\n"); exit(1); }

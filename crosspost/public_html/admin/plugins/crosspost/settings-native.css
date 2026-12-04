@@ -1,0 +1,18 @@
+/* Cross-Post settings inside the configuration screen: dimensions follow Geeklog's native config rows. */
+:host { display: block; }
+.cp-shell { margin: 0; padding: 0; color: inherit; font: inherit; }
+.cp-shell * { font-weight: 400; }
+.cp-config-header { margin: 0 5px 15px; }
+.cp-config-header p { margin: 0 0 10px; }
+.cp-hint { color: inherit; font-size: inherit; opacity: .8; }
+.cp-shell .config_name { clear: both; margin: 5px 0; padding: 5px; }
+.cp-shell .config_label { float: left; width: 35%; padding: .5em 0; }
+.cp-shell .config_name .uk-input { width: 53%; max-width: 100%; }
+.cp-config-buttons { clear: both; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: 15px 0; }
+.cp-shell button { font: var(--cp-native-button-font, inherit); font-weight: 400; }
+.cp-notice { margin: 10px 5px; padding: 10px; border: 1px solid #ddd; }
+.cp-error { color: #a32727; }
+@media (max-width: 959px) {
+    .cp-shell .config_label { float: none; display: block; width: 100%; padding: 0; }
+    .cp-shell .config_name .uk-input { width: 95%; }
+}

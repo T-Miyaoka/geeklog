@@ -155,20 +155,6 @@ try {
         } elseif ($action === 'delete_draft') {
             Drafts::delete($store, cp_input($_POST, 'key', 300));
             $message = '下書きを削除しました（送信履歴は残しています）。';
-        } elseif ($action === 'settings') {
-            $target = cp_input($_POST, 'target', 20);
-            $input = array();
-            foreach (array('handle', 'app_password', 'pds', 'instance', 'access_token', 'github_token', 'repository', 'branch', 'zenn_user') as $field) { $input[$field] = cp_input($_POST, $field, 1024); }
-            $store->configure($target, $input);
-            $message = Targets::label($target) . 'の接続設定を保存しました。空欄の認証情報は変更していません。';
-        } elseif ($action === 'check') {
-            $target = Targets::check(cp_input($_POST, 'target', 20));
-            $client = Targets::client($target, $credentials, new Http());
-            if ($target === 'bluesky') { $profile = $client->profile(); $message = 'Blueskyへ接続できました: @' . $profile['handle'] . ($profile['name'] !== '' ? '（' . $profile['name'] . '）' : ''); }
-            elseif ($target === 'mastodon') { $account = $client->verify(); $message = 'Mastodonへ接続できました: @' . $account['acct']; }
-            elseif ($target === 'zenn') { $repo = $client->verify(); $message = 'GitHubのリポジトリへ接続できました: ' . $repo['repository'] . '（' . ($repo['private'] ? '非公開' : '公開') . '、ブランチ ' . $credentials['zenn']['branch'] . '）'; }
-            else { $user = $client->verify(); $message = 'Qiitaへ接続できました: ' . $user['id']; }
-            $message .= '（投稿はしていません）。';
         } else { throw new RuntimeException('操作を選択してください。'); }
     }
 } catch (Throwable $exception) {
@@ -186,7 +172,8 @@ try {
         'js' => $_CONF['site_admin_url'] . '/plugins/crosspost/crosspost.js?v=20261130',
         'token' => SEC_createToken(), 'message' => $message, 'error' => $error, 'search' => isset($search) ? $search : '',
         'selected' => $selected, 'recent' => $recent, 'drafts' => $store->read('drafts'), 'history' => $store->read('history'),
-        'visible' => Store::visible($credentials), 'ready' => $ready, 'confirm' => $confirm, 'open' => $open));
+        'visible' => Store::visible($credentials), 'ready' => $ready, 'confirm' => $confirm, 'open' => $open,
+        'settings_url' => $_CONF['site_admin_url'] . '/configuration.php#crosspost'));
 } catch (Throwable $exception) {
     $content = '<p>Cross-Postを表示できません。データフォルダの権限と保存データを確認してください。</p>'
         . ($error !== '' ? '<p>' . htmlspecialchars($error, ENT_QUOTES, 'UTF-8') . '</p>' : '');

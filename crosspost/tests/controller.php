@@ -5,19 +5,20 @@ $base = dirname(__DIR__);
 $output = getenv('CROSSPOST_TEST_DIR') ?: sys_get_temp_dir() . '/crosspost-tests';
 $fixture = $output . '/controller-' . bin2hex(random_bytes(4));
 foreach (array('/public_html/admin/plugins/crosspost', '/public_html/images/articles', '/plugins/crosspost/classes', '/data') as $path) { mkdir($fixture . $path, 0750, true); }
-copy($base . '/public_html/admin/plugins/crosspost/index.php', $fixture . '/public_html/admin/plugins/crosspost/index.php');
+foreach (array('index.php', 'settings.php') as $page) { copy($base . '/public_html/admin/plugins/crosspost/' . $page, $fixture . '/public_html/admin/plugins/crosspost/' . $page); }
 copy(__DIR__ . '/bootstrap-fixture.php', $fixture . '/public_html/lib-common.php');
 foreach (glob($base . '/plugins/crosspost/classes/*.php') as $file) { copy($file, $fixture . '/plugins/crosspost/classes/' . basename($file)); }
 file_put_contents($fixture . '/public_html/images/articles/devblog-1-test_ja_1.png',
     base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='));
 $data = $fixture . '/data/crosspost';
 $count = 0;
-function run($case, ?array $post)
+function run($case, ?array $post, $page = 'index.php', array $get = array())
 {
     global $fixture;
     putenv('CROSSPOST_CASE=' . $case);
     putenv('CROSSPOST_POST=' . ($post === null ? '' : json_encode($post)));
-    $process = proc_open(array(PHP_BINARY, '-n', $fixture . '/public_html/admin/plugins/crosspost/index.php'),
+    putenv('CROSSPOST_GET=' . json_encode($get));
+    $process = proc_open(array(PHP_BINARY, '-n', $fixture . '/public_html/admin/plugins/crosspost/' . $page),
         array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
     fclose($pipes[0]); $html = stream_get_contents($pipes[1]); fclose($pipes[1]);
     $errors = stream_get_contents($pipes[2]); fclose($pipes[2]); $exit = proc_close($process);
@@ -33,12 +34,28 @@ expect(strpos($html, 'Root管理者のログインが必要') !== false && !is_d
 $html = run('get', null);
 expect(strpos($html, 'Cross-Post（外部連携）') !== false && strpos($html, 'devblog-1-test_en') !== false && strpos($html, '下書きはまだありません') !== false, 'Admin page lists published blog articles');
 $secrets = array('action' => 'settings', 'target' => 'bluesky', 'handle' => 'dev.bsky.social', 'app_password' => 'fixture-app-password', 'pds' => '') + $token;
-$html = run('csrf', $secrets);
+$embed = array('embedded' => '1', 'target' => 'bluesky');
+expect(strpos($html, 'configuration.php#crosspost') !== false && strpos($html, 'name="app_password"') === false, 'Settings moved out of the main page (link to the configuration)');
+$html = run('settings_old_action', $secrets);
+expect(strpos($html, '操作を選択してください') !== false && !is_file($data . '/credentials.json'), 'Main page no longer saves settings');
+$html = run('csrf', $secrets, 'settings.php', $embed);
 expect(strpos($html, 'セキュリティトークンが期限切れ') !== false && !is_file($data . '/credentials.json'), 'Invalid CSRF token saves nothing');
-$html = run('settings', $secrets);
+$html = run('settings_get', null, 'settings.php', $embed);
+expect(strpos($html, 'class="cp-shell cp-settings-shell"') !== false && strpos($html, 'name="app_password"') !== false && strpos($html, 'name="access_token"') === false
+    && strpos($html, '<html') !== false && strpos($html, 'Happa') === false, 'Embedded settings page shows only the selected service');
+$html = run('settings_mismatch', array('target' => 'qiita') + $secrets, 'settings.php', $embed);
+expect(strpos($html, '連携先を確認してください') !== false && !is_file($data . '/credentials.json'), 'Posted service must match the panel');
+$html = run('settings', $secrets, 'settings.php', $embed);
 expect(strpos($html, '接続設定を保存しました') !== false && strpos($html, 'fixture-app-password') === false && strpos($html, 'placeholder="••••••••"') !== false
     && strpos(file_get_contents($data . '/credentials.json'), 'fixture-app-password') !== false, 'Settings saved, secret not echoed');
-$html = run('check_missing', array('action' => 'check', 'target' => 'qiita') + $token);
+$html = run('settings_zenn', array('action' => 'settings', 'target' => 'zenn', 'repository' => 'T-Miyaoka/zenn-articles', 'branch' => '', 'zenn_user' => 'happa', 'github_token' => 'fixture-gh-token') + $token,
+    'settings.php', array('embedded' => '1', 'target' => 'zenn'));
+expect(strpos($html, 'Zennの接続設定を保存しました') !== false && strpos($html, 'fixture-gh-token') === false && strpos($html, 'value="main"') !== false, 'Zenn settings saved from its tab');
+$html = run('settings_unknown', null, 'settings.php', array('embedded' => '1', 'target' => 'x'));
+expect(strpos($html, '連携先を選択してください') !== false, 'Unknown service refused');
+$html = run('settings_standalone', null, 'settings.php', array());
+expect(strpos($html, 'cp-settings-shell') === false, 'Standalone settings page only redirects to the configuration');
+$html = run('check_missing', array('action' => 'check', 'target' => 'qiita') + $token, 'settings.php', array('embedded' => '1', 'target' => 'qiita'));
 expect(strpos($html, 'Qiitaのアクセストークンを保存してください') !== false, 'Connection check without settings stops before any request');
 $html = run('drafts', array('action' => 'create_drafts', 'sid' => 'devblog-1-test_ja', 'second_sid' => '', 'pair' => '1') + $token);
 $drafts = json_decode(file_get_contents($data . '/drafts.json'), true);
@@ -88,11 +105,12 @@ expect(substr_count($html, 'cp-state-none">対象外') === 2 && strpos($html, '�
 
 // The importer hook (functions.inc), loaded the way Geeklog loads an enabled plugin.
 mkdir($fixture . '/plugins/crosspost/language', 0750, true);
-foreach (array('functions.inc', 'config.php', 'language/japanese_utf-8.php', 'language/english.php') as $file) { copy($base . '/plugins/crosspost/' . $file, $fixture . '/plugins/crosspost/' . $file); }
+foreach (array('functions.inc', 'config.php', 'install_defaults.php', 'configuration-panel.php', 'language/japanese_utf-8.php', 'language/english.php') as $file) { copy($base . '/plugins/crosspost/' . $file, $fixture . '/plugins/crosspost/' . $file); }
 file_put_contents($fixture . '/public_html/hook.php', '<?php require __DIR__ . "/lib-common.php"; $_CONF["language"] = "japanese_utf-8";'
     . ' require $_CONF["path"] . "plugins/crosspost/functions.inc";'
     . ' echo json_encode(array(crosspost_create_drafts_for_articles(array("devblog-1-test_ja", "devblog-1-test_en", "bad sid", "devblog-9-missing_ja")),'
-    . ' crosspost_create_drafts_for_articles(array("devblog-1-test_en")), plugin_getadminoption_crosspost(), plugin_chkVersion_crosspost()));');
+    . ' crosspost_create_drafts_for_articles(array("devblog-1-test_en")), plugin_getadminoption_crosspost(), plugin_chkVersion_crosspost(),'
+    . ' $LANG_confignames["crosspost"]["settings_zenn"], $LANG_tab["crosspost"], plugin_getheadercode_crosspost()));');
 putenv('CROSSPOST_CASE=hook'); putenv('CROSSPOST_POST=');
 $process = proc_open(array(PHP_BINARY, '-n', $fixture . '/public_html/hook.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
 $out = stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); proc_close($process);
@@ -100,4 +118,6 @@ $hook = json_decode($out, true);
 expect($err === '' && $hook[0]['created'] === array($key) && isset($hook[0]['errors']['bad sid'], $hook[0]['errors']['devblog-9-missing_ja']), 'Importer hook creates the pair drafts and reports bad SIDs');
 expect($hook[1]['created'] === array() && $hook[1]['skipped'] === array('devblog-1-test_en'), 'Importer hook never overwrites drafts');
 expect($hook[2] === array('外部連携', 'https://www.happa.bz/admin/plugins/crosspost/index.php', '') && $hook[3] === '1.0.0' && count(history()) === 2, 'Admin menu entry; the hook sends nothing');
+expect(strpos($hook[4], 'class="cp-settings-panel"') !== false && strpos($hook[4], 'settings.php?embedded=1&amp;target=zenn') !== false && strpos($hook[4], '<iframe') === false
+    && array_keys($hook[5]) === array('tab_bluesky', 'tab_mastodon', 'tab_qiita', 'tab_zenn') && $hook[6] === '', 'Configuration entry: one tab per service; no script outside the configuration screen');
 echo "TOTAL: $count controller checks passed; no network requests\n";
