@@ -147,8 +147,11 @@ class Store
         'bluesky' => array('handle' => '', 'app_password' => '', 'pds' => 'https://bsky.social'),
         'mastodon' => array('instance' => '', 'access_token' => ''),
         'qiita' => array('access_token' => ''),
+        // Zenn through its GitHub integration: the article file is committed to the linked repository.
+        'zenn' => array('github_token' => '', 'repository' => '', 'branch' => 'main', 'zenn_user' => ''),
     );
-    const SECRETS = array('bluesky' => array('app_password'), 'mastodon' => array('access_token'), 'qiita' => array('access_token'));
+    const SECRETS = array('bluesky' => array('app_password'), 'mastodon' => array('access_token'), 'qiita' => array('access_token'),
+        'zenn' => array('github_token'));
 
     public static function privateDirectory($dataRoot, $webRoot)
     {
@@ -281,6 +284,20 @@ class Store
                     $value = $value === '' ? self::DEFAULTS['bluesky']['pds'] : self::baseUrl($value, 'PDSのURL');
                 } elseif ($key === 'instance') {
                     $value = $value === '' ? '' : self::baseUrl($value, 'MastodonインスタンスのURL');
+                } elseif ($key === 'repository') {
+                    if ($value !== '' && !preg_match('~^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$~D', $value)) {
+                        throw new \RuntimeException('GitHubのリポジトリを 所有者/名前 の形で入力してください。');
+                    }
+                } elseif ($key === 'branch') {
+                    $value = $value === '' ? self::DEFAULTS['zenn']['branch'] : $value;
+                    if (!preg_match('~^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$~D', $value) || strlen($value) > 100 || strpos($value, '..') !== false) {
+                        throw new \RuntimeException('ブランチ名を確認してください。');
+                    }
+                } elseif ($key === 'zenn_user') {
+                    $value = ltrim($value, '@');
+                    if ($value !== '' && !preg_match('/^[A-Za-z0-9_-]{1,40}$/D', $value)) {
+                        throw new \RuntimeException('Zennのユーザー名（zenn.dev/ の後ろの部分）を入力してください。');
+                    }
                 }
                 $entry[$key] = $value;
             }

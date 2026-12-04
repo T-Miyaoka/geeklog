@@ -24,7 +24,8 @@ class View
         if ($entry['state'] === 'sent') {
             if (!empty($entry['manual'])) { return '投稿済み（手動で記録）'; }
             if ($entry['target'] === 'qiita' && !empty($entry['private'])) { return '限定共有で作成済み'; }
-            return $entry['target'] === 'qiita' ? '公開済み' : '送信済み';
+            if ($entry['target'] === 'zenn' && !empty($entry['private'])) { return '下書きで作成済み（非公開）'; }
+            return Targets::isTwoStep($entry['target']) ? '公開済み' : '送信済み';
         }
         $labels = array('sending' => '送信中（結果の確認が必要）', 'unknown' => '結果不明（確認が必要）', 'failed' => '未送信・再試行可能');
         return isset($labels[$entry['state']]) ? $labels[$entry['state']] : $entry['state'];
@@ -51,7 +52,7 @@ class View
         $out = '<link rel="stylesheet" href="' . $h($m['css']) . '"><main class="cp-shell">'
             . '<header class="cp-header"><p class="cp-kicker">HAPPA / CROSS-POST</p><h1>Cross-Post（外部連携）</h1>'
             . '<p>公開中の開発者ブログ・技術ブログの記事から、Bluesky・Mastodon・Qiita・Zenn・itch.io・Reddit 向けの下書きを作ります。'
-            . '下書きを編集し、送信内容を確認してから送信します。自動では投稿しません。Zenn・itch.io・Reddit は下書きだけを作り、投稿は手作業です。</p></header>'
+            . '下書きを編集し、送信内容を確認してから送信します。自動では投稿しません。Zenn は GitHub 連携のリポジトリへ非公開で送り、確認してから公開します。itch.io・Reddit は下書きだけを作り、投稿は手作業です。</p></header>'
             . '<nav class="cp-nav"><a href="#select">記事を選ぶ</a><a href="#drafts">下書き</a><a href="#history">送信履歴</a><a href="#settings">接続設定</a></nav>';
         if ($m['message'] !== '') { $out .= '<div class="cp-notice" role="status">' . $h($m['message']) . '</div>'; }
         if ($m['error'] !== '') { $out .= '<div class="cp-notice cp-error" role="alert">' . $h($m['error']) . '</div>'; }
@@ -136,10 +137,12 @@ class View
         if ($state && !empty($state['image_note'])) { $out .= '<p class="cp-hint">' . $h($state['image_note']) . '</p>'; }
         if ($state && $state['state'] === 'failed' && !empty($state['error'])) { $out .= '<p class="cp-hint">前回の送信: ' . $h($state['error']) . '</p>'; }
         if ($blocked) {
-            if ($target === 'qiita' && $state['state'] === 'sent' && !empty($state['private']) && empty($state['manual'])) {
-                $out .= '<p class="cp-hint">限定共有の記事をQiitaで確かめてから公開してください。'
+            if (Targets::isTwoStep($target) && $state['state'] === 'sent' && !empty($state['private']) && empty($state['manual'])) {
+                $out .= '<p class="cp-hint">' . ($target === 'zenn'
+                        ? 'Zennのダッシュボード（記事の管理）で非公開の記事を確かめてから公開してください。GitHubへの反映後、Zennへの取り込みに少し時間がかかります。'
+                        : '限定共有の記事をQiitaで確かめてから公開してください。')
                     . (!empty($state['publish_state']) && $state['publish_state'] !== 'sent' ? '前回の公開操作: ' . $h($state['publish_state']) . '。' : '') . '</p>'
-                    . '<form method="post" action="' . $base . '#confirm">' . $token . self::hidden(array('action' => 'qiita_publish_confirm', 'history_key' => $state['key']))
+                    . '<form method="post" action="' . $base . '#confirm">' . $token . self::hidden(array('action' => 'publish_confirm', 'history_key' => $state['key']))
                     . '<button type="submit"' . ($ready ? '' : ' disabled') . '>公開の確認へ</button></form>';
             } elseif ($state['state'] !== 'sent') {
                 $out .= '<p class="cp-hint">下の「送信結果の確認が必要です」で結果を記録してください。自動再送はしません。</p>';
@@ -154,7 +157,7 @@ class View
                 . '冒頭の掲載元の注記（Qiita には正規URLの設定がないため）は残し、ゲームの紹介は末尾の1〜2行までにしてください。</p>';
         }
         if ($target === 'qiita') { $out .= '<p class="cp-hint">Qiitaへは限定共有で作成します。外部記事への誘導だけの投稿にならないよう、本文を書き足してから送信してください。タグは空白区切りで1〜5個です。</p>'; }
-        if ($target === 'zenn') { $out .= '<p class="cp-hint">Zennの記事ファイル（front matter付き、published: false）です。リポジトリ連携またはZennのエディタへ貼り付けてください。</p>'; }
+        if ($target === 'zenn') { $out .= '<p class="cp-hint">Zennの記事ファイル（front matter付き、published: false）です。送信すると、接続設定のGitHubリポジトリに articles/&lt;slug&gt;.md としてコミットし、Zennに非公開の記事として取り込まれます。公開は後で別に行います。</p>'; }
         foreach (Drafts::fields($target) as $field) {
             $fid = $id . '-' . $field;
             if ($field === 'use_image') {
@@ -168,9 +171,10 @@ class View
                 }
                 continue;
             }
-            $value = $field === 'tags' ? implode(' ', $draft['tags']) : $draft[$field];
+            $value = $field === 'tags' ? implode(' ', $draft['tags'])
+                : ($field === 'slug' && !isset($draft['slug']) ? Drafts::zennSlug($draft['sids'][0]) : $draft[$field]);
             $out .= '<label for="' . $fid . '">' . $h(Drafts::label($field)) . '</label>';
-            if ($field === 'title' || $field === 'tags') {
+            if ($field === 'title' || $field === 'tags' || $field === 'slug') {
                 $out .= '<input id="' . $fid . '" name="' . $field . '" value="' . $h($value) . '" maxlength="1000">';
             } else {
                 $rows = $field === 'alt' ? 2 : ($field === 'body' ? 14 : 12);
@@ -199,17 +203,22 @@ class View
         $c = $m['confirm'];
         $target = $c['target'];
         $out = '<section class="cp-panel cp-confirm" id="confirm"><h2>' . $h(Targets::label($target)) . ' — '
-            . ($c['kind'] === 'qiita_publish' ? '公開の確認' : '送信内容の確認') . '</h2>';
-        if ($c['kind'] === 'qiita_publish') {
-            $out .= '<p>限定共有で作成したQiita記事を公開します。公開後は限定共有へ戻せません。Qiitaで内容を確かめてから押してください。</p>'
+            . ($c['kind'] === 'publish' ? '公開の確認' : '送信内容の確認') . '</h2>';
+        if ($c['kind'] === 'publish') {
+            $out .= ($target === 'zenn'
+                    ? '<p>GitHubの記事ファイルを published: true に書き換えてコミットし、Zennで公開します。Zennのダッシュボードで内容を確かめてから押してください。</p>'
+                    : '<p>限定共有で作成したQiita記事を公開します。公開後は限定共有へ戻せません。Qiitaで内容を確かめてから押してください。</p>')
                 . '<p><a href="' . $h($c['url']) . '" target="_blank" rel="noopener noreferrer">' . $h($c['url']) . '</a></p>';
-            $button = 'Qiitaで公開する'; $action = 'qiita_publish';
+            $button = Targets::label($target) . 'で公開する'; $action = 'publish';
         } else {
             $draft = $c['draft'];
             $out .= '<p class="cp-account">送信先 ' . $h($c['account']) . '</p>';
             if ($target === 'qiita') {
                 $out .= '<p>限定共有の記事として作成します（公開は後で別に行います）。</p><p>タイトル: ' . $h($draft['title']) . '</p>'
                     . '<p>タグ: ' . $h(implode(' ', $draft['tags'])) . '</p><div class="cp-preview"><pre>' . $h($draft['body']) . '</pre></div>';
+            } elseif ($target === 'zenn') {
+                $out .= '<p>リポジトリに articles/' . $h($draft['slug']) . '.md を新しく作り、非公開（published: false）の記事としてZennへ取り込ませます（公開は後で別に行います）。</p>'
+                    . '<p>記事のURL（公開後）: ' . $h($c['url']) . '</p><div class="cp-preview"><pre>' . $h($draft['body']) . '</pre></div>';
             } else {
                 $out .= '<div class="cp-preview"><pre>' . $h($draft['text']) . '</pre></div><p class="cp-hint">' . $h(self::counter($target, $draft['text']))
                     . ($target === 'bluesky' ? ' / 言語 ' . $h(implode(', ', $draft['langs'])) : ' / 言語 ' . $h($draft['language']) . ' / 公開範囲 public') . '</p>';
@@ -218,7 +227,7 @@ class View
                 } else { $out .= '<p class="cp-hint">画像なし</p>'; }
                 if (!empty($c['image_note'])) { $out .= '<p class="cp-hint">' . $h($c['image_note']) . '</p>'; }
             }
-            $button = $target === 'qiita' ? 'Qiitaに限定共有で作成する' : Targets::label($target) . 'へ送信する'; $action = 'send';
+            $button = $target === 'qiita' ? 'Qiitaに限定共有で作成する' : ($target === 'zenn' ? 'GitHubへコミットしてZennに非公開で作成する' : Targets::label($target) . 'へ送信する'); $action = 'send';
         }
         $out .= '<form method="post" action="' . $base . '#history">' . $token . self::hidden(array('action' => $action, 'confirmation' => $c['signed']))
             . '<p class="cp-hint">確認情報の有効期限は20分です。下書きや接続設定を変えた場合は確認し直してください。</p>'
@@ -274,6 +283,9 @@ class View
             'mastodon' => array('Mastodon', array('instance' => array('インスタンスのURL（例: https://mastodon.social）', false),
                 'access_token' => array('アクセストークン（write:statuses と write:media）', true))),
             'qiita' => array('Qiita', array('access_token' => array('アクセストークン（write_qiita と read_qiita）', true))),
+            'zenn' => array('Zenn（GitHub連携）', array('repository' => array('Zennと連携したGitHubリポジトリ（例: T-Miyaoka/zenn-articles）', false),
+                'branch' => array('デプロイするブランチ（空欄で main）', false), 'zenn_user' => array('Zennのユーザー名（zenn.dev/ の後ろ）', false),
+                'github_token' => array('GitHubのトークン（fine-grained、このリポジトリだけ・Contents: Read and write）', true))),
         );
         foreach ($forms as $target => $form) {
             $out .= '<div class="cp-setting" id="settings-' . $target . '"><h3>' . $h($form[0]) . ' <span class="cp-badge">'

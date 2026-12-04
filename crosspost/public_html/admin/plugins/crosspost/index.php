@@ -63,7 +63,7 @@ try {
         if (!SECINT_checkToken()) { throw new RuntimeException('セキュリティトークンが期限切れです。ページを再読み込みしてください。'); }
         $credentials = $store->credentials();
         $configHash = function ($target) use ($store) {
-            return Confirm::configHash($store->credentials(), $target === 'qiita_publish' ? 'qiita' : $target);
+            return Confirm::configHash($store->credentials(), strpos($target, 'publish:') === 0 ? substr($target, 8) : $target);
         };
         $action = cp_input($_POST, 'action', 40);
         if ($action === 'create_drafts') {
@@ -93,9 +93,12 @@ try {
                 $image = (new Sender($store, $imageDirectory))->image($draft);
                 $note = '';
                 if ($target === 'bluesky') { list($attach, $note) = Bluesky::imagePlan($draft, $image); if (!$attach) { $image = null; } }
-                $account = $target === 'bluesky' ? '@' . $credentials['bluesky']['handle']
-                    : ($target === 'mastodon' ? $credentials['mastodon']['instance'] : 'Qiita（アクセストークンのアカウント）');
+                $accounts = array('bluesky' => '@' . $credentials['bluesky']['handle'], 'mastodon' => $credentials['mastodon']['instance'],
+                    'qiita' => 'Qiita（アクセストークンのアカウント）',
+                    'zenn' => 'GitHub ' . $credentials['zenn']['repository'] . '（' . $credentials['zenn']['branch'] . '）→ Zenn ' . $credentials['zenn']['zenn_user']);
+                $account = $accounts[$target];
                 $confirm = array('kind' => 'send', 'target' => $target, 'draft' => $draft, 'account' => $account, 'image_note' => $note,
+                    'url' => $target === 'zenn' ? 'https://zenn.dev/' . $credentials['zenn']['zenn_user'] . '/articles/' . $draft['slug'] : '',
                     'image' => $image ? array('name' => $image['name'], 'bytes' => strlen($image['bytes'])) : null,
                     'signed' => Confirm::create($store, array('kind' => 'send', 'target' => $target, 'key' => $key, 'hash' => Drafts::hash($draft)),
                         $_USER['uid'], $configHash($target)));
@@ -110,26 +113,32 @@ try {
             cp_check_published($draft['sids']);
             $client = Targets::client($target, $credentials, new Http());
             $result = (new Sender($store, $imageDirectory))->send($target, $draft, $articles, $_USER['uid'], $client);
-            $message = $target === 'qiita'
-                ? 'Qiitaに限定共有で作成しました。内容を確かめてから「公開の確認へ」で公開してください。'
+            $messages = array('qiita' => 'Qiitaに限定共有で作成しました。内容を確かめてから「公開の確認へ」で公開してください。',
+                'zenn' => 'GitHubへコミットしました。Zennに非公開の記事として取り込まれます。Zennのダッシュボードで確かめてから「公開の確認へ」で公開してください。');
+            $message = isset($messages[$target]) ? $messages[$target]
                 : Targets::label($target) . 'へ送信しました。' . (!empty($result['image_note']) ? $result['image_note'] : '');
-        } elseif ($action === 'qiita_publish_confirm') {
+        } elseif ($action === 'publish_confirm') {
             $historyKey = cp_input($_POST, 'history_key', 400);
             $history = $store->read('history');
-            if (!isset($history[$historyKey]) || $history[$historyKey]['target'] !== 'qiita' || $history[$historyKey]['state'] !== 'sent' || empty($history[$historyKey]['private'])) {
-                throw new RuntimeException('限定共有で作成済みのQiita記事を選択してください。');
+            $target = isset($history[$historyKey]['target']) ? $history[$historyKey]['target'] : '';
+            if (!Targets::isTwoStep($target) || $history[$historyKey]['state'] !== 'sent' || empty($history[$historyKey]['private']) || !empty($history[$historyKey]['manual'])) {
+                throw new RuntimeException('非公開で作成済みのQiita・Zennの記事を選択してください。');
             }
-            if (!Store::ready($credentials, 'qiita')) { throw new RuntimeException('Qiitaの接続設定を保存してください。'); }
-            $confirm = array('kind' => 'qiita_publish', 'target' => 'qiita', 'url' => $history[$historyKey]['url'],
-                'signed' => Confirm::create($store, array('kind' => 'qiita_publish', 'target' => 'qiita_publish', 'history_key' => $historyKey),
-                    $_USER['uid'], $configHash('qiita_publish')));
-        } elseif ($action === 'qiita_publish') {
+            if (!Store::ready($credentials, $target)) { throw new RuntimeException(Targets::label($target) . 'の接続設定を保存してください。'); }
+            $confirm = array('kind' => 'publish', 'target' => $target, 'url' => $history[$historyKey]['url'],
+                'signed' => Confirm::create($store, array('kind' => 'publish', 'target' => 'publish:' . $target, 'history_key' => $historyKey),
+                    $_USER['uid'], $configHash('publish:' . $target)));
+        } elseif ($action === 'publish') {
             $data = Confirm::verify($store, cp_input($_POST, 'confirmation', 20000), $_USER['uid'], $configHash);
-            if ($data['kind'] !== 'qiita_publish' || !isset($data['history_key'])) { throw new RuntimeException('確認情報を確認してください。'); }
+            if ($data['kind'] !== 'publish' || !isset($data['history_key'], $data['target']) || strpos($data['target'], 'publish:') !== 0) {
+                throw new RuntimeException('確認情報を確認してください。');
+            }
+            $target = substr($data['target'], 8);
+            if (!Targets::isTwoStep($target)) { throw new RuntimeException('確認情報を確認してください。'); }
             $history = $store->read('history');
             if (isset($history[$data['history_key']]['sids'])) { cp_check_published($history[$data['history_key']]['sids']); }
-            $result = (new Sender($store, $imageDirectory))->publishQiita($data['history_key'], Targets::client('qiita', $credentials, new Http()));
-            $message = 'Qiitaの記事を公開しました。';
+            $result = (new Sender($store, $imageDirectory))->publish($data['history_key'], $target, Targets::client($target, $credentials, new Http()));
+            $message = Targets::label($target) . 'の記事を公開しました。' . ($target === 'zenn' ? 'Zennへの反映に少し時間がかかります。' : '');
         } elseif ($action === 'mark_posted') {
             $key = cp_input($_POST, 'key', 300); $target = Targets::check(cp_input($_POST, 'target', 20)); $open = $key;
             if (Targets::isApi($target)) { throw new RuntimeException('APIで送る連携先は、送信結果の確認欄で記録してください。'); }
@@ -149,7 +158,7 @@ try {
         } elseif ($action === 'settings') {
             $target = cp_input($_POST, 'target', 20);
             $input = array();
-            foreach (array('handle', 'app_password', 'pds', 'instance', 'access_token') as $field) { $input[$field] = cp_input($_POST, $field, 1024); }
+            foreach (array('handle', 'app_password', 'pds', 'instance', 'access_token', 'github_token', 'repository', 'branch', 'zenn_user') as $field) { $input[$field] = cp_input($_POST, $field, 1024); }
             $store->configure($target, $input);
             $message = Targets::label($target) . 'の接続設定を保存しました。空欄の認証情報は変更していません。';
         } elseif ($action === 'check') {
@@ -157,6 +166,7 @@ try {
             $client = Targets::client($target, $credentials, new Http());
             if ($target === 'bluesky') { $profile = $client->profile(); $message = 'Blueskyへ接続できました: @' . $profile['handle'] . ($profile['name'] !== '' ? '（' . $profile['name'] . '）' : ''); }
             elseif ($target === 'mastodon') { $account = $client->verify(); $message = 'Mastodonへ接続できました: @' . $account['acct']; }
+            elseif ($target === 'zenn') { $repo = $client->verify(); $message = 'GitHubのリポジトリへ接続できました: ' . $repo['repository'] . '（' . ($repo['private'] ? '非公開' : '公開') . '、ブランチ ' . $credentials['zenn']['branch'] . '）'; }
             else { $user = $client->verify(); $message = 'Qiitaへ接続できました: ' . $user['id']; }
             $message .= '（投稿はしていません）。';
         } else { throw new RuntimeException('操作を選択してください。'); }

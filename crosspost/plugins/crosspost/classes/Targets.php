@@ -8,10 +8,13 @@ class Targets
 {
     const LABELS = array('bluesky' => 'Bluesky', 'mastodon' => 'Mastodon', 'qiita' => 'Qiita',
         'zenn' => 'Zenn', 'itch' => 'itch.io devlog', 'reddit' => 'Reddit');
-    const API = array('bluesky', 'mastodon', 'qiita');
+    const API = array('bluesky', 'mastodon', 'qiita', 'zenn');
+    /** Targets created unpublished first and made public by a separate, confirmed action. */
+    const TWO_STEP = array('qiita', 'zenn');
 
     public static function label($target) { return isset(self::LABELS[$target]) ? self::LABELS[$target] : $target; }
     public static function isApi($target) { return in_array($target, self::API, true); }
+    public static function isTwoStep($target) { return in_array($target, self::TWO_STEP, true); }
     public static function check($target)
     {
         if (!isset(self::LABELS[$target])) { throw new \RuntimeException('連携先を選択してください。'); }
@@ -46,6 +49,7 @@ class Targets
         if ($target === 'bluesky') { return new Bluesky($credentials['bluesky'], $http); }
         if ($target === 'mastodon') { return new Mastodon($credentials['mastodon'], $http); }
         if ($target === 'qiita') { return new Qiita($credentials['qiita'], $http); }
+        if ($target === 'zenn') { return new Zenn($credentials['zenn'], $http); }
         throw new \RuntimeException('この連携先はAPIで送信しません。');
     }
 }
@@ -308,6 +312,106 @@ class Qiita extends Service
     }
 }
 
+/**
+ * Zenn through its GitHub integration (Zenn Connect): the article is committed as
+ * articles/<slug>.md with "published: false" through the GitHub contents API, so Zenn deploys it
+ * as an unpublished draft; publish() commits the same file with "published: true".
+ */
+class Zenn extends Service
+{
+    const SERVICE = 'GitHub（Zenn）';
+    const BASE = 'https://api.github.com';
+
+    public function __construct(array $config, Http $http)
+    {
+        if (empty($config['github_token']) || empty($config['repository']) || empty($config['branch']) || empty($config['zenn_user'])) {
+            throw new \RuntimeException('Zennの接続設定（GitHubのトークン・リポジトリ・ブランチ・Zennのユーザー名）を保存してください。');
+        }
+        $this->config = $config; $this->http = $http;
+    }
+    private function headers($json)
+    {
+        $headers = array('Accept: application/vnd.github+json', 'Authorization: Bearer ' . $this->config['github_token'],
+            'X-GitHub-Api-Version: 2022-11-28');
+        if ($json) { $headers[] = 'Content-Type: application/json'; }
+        return $headers;
+    }
+    private function repoPath($path) { return self::BASE . '/repos/' . $this->config['repository'] . $path; }
+    public static function path($slug) { return 'articles/' . $slug . '.md'; }
+    public function articleUrl($slug) { return 'https://zenn.dev/' . $this->config['zenn_user'] . '/articles/' . $slug; }
+
+    /** The repository is readable, writable with this token and has the branch. */
+    public function verify()
+    {
+        $repo = $this->call('GET', $this->repoPath(''), $this->headers(false), null)['data'];
+        if (empty($repo['full_name']) || !is_string($repo['full_name'])) { throw new ApiException('GitHubのリポジトリ情報を確認できませんでした。'); }
+        if (isset($repo['permissions']['push']) && $repo['permissions']['push'] !== true) {
+            throw new ApiException('このトークンではリポジトリへ書き込めません（Contents の Read and write が必要です）。');
+        }
+        $this->call('GET', $this->repoPath('/branches/' . rawurlencode($this->config['branch'])), $this->headers(false), null);
+        return array('repository' => $repo['full_name'], 'private' => !empty($repo['private']));
+    }
+    /** The file on the branch, or null when it does not exist. */
+    private function read($slug)
+    {
+        $url = $this->repoPath('/contents/' . self::path($slug) . '?ref=' . rawurlencode($this->config['branch']));
+        $response = $this->http->request('GET', $url, $this->headers(false), null, self::SERVICE);
+        if ($response['status'] === 404) { return null; }
+        if ($response['status'] < 200 || $response['status'] >= 300) { throw Http::failure(self::SERVICE, 'GET', $response['status'], $response['body']); }
+        $data = json_decode($response['body'], true);
+        $text = is_array($data) && isset($data['content'], $data['sha']) && is_string($data['content']) ? base64_decode(str_replace(array("\n", "\r"), '', $data['content']), true) : false;
+        if ($text === false || !preg_match('/^[0-9a-f]{40}$/D', (string) $data['sha'])) { throw new ApiException('GitHubの記事ファイルを読み取れませんでした。'); }
+        return array('text' => $text, 'sha' => $data['sha']);
+    }
+    private function write($slug, $text, $message, $sha)
+    {
+        $payload = array('message' => $message, 'content' => base64_encode($text), 'branch' => $this->config['branch']);
+        if ($sha !== null) { $payload['sha'] = $sha; }
+        $result = $this->call('PUT', $this->repoPath('/contents/' . self::path($slug)), $this->headers(true), self::json($payload))['data'];
+        if (empty($result['commit']['sha']) || !preg_match('/^[0-9a-f]{40}$/D', (string) $result['commit']['sha'])) {
+            throw new ApiException('GitHubのコミットを確認できませんでした。', true);
+        }
+        return $result['commit']['sha'];
+    }
+    /** Whether the front matter (between the first two "---" lines) says published: true / false, or null. */
+    public static function published($text)
+    {
+        if (!preg_match('/\A---\r?\n(.*?)\r?\n---\r?\n/s', (string) $text, $match)) { return null; }
+        if (preg_match('/^published:\s*true\s*$/mi', $match[1])) { return true; }
+        if (preg_match('/^published:\s*false\s*$/mi', $match[1])) { return false; }
+        return null;
+    }
+    /** The same file with "published: true" in its front matter. */
+    public static function publishedText($text)
+    {
+        return preg_replace_callback('/\A(---\r?\n)(.*?)(\r?\n---\r?\n)/s', function ($match) {
+            return $match[1] . preg_replace('/^published:\s*false\s*$/mi', 'published: true', $match[2], 1) . $match[3];
+        }, (string) $text, 1);
+    }
+    public function post(array $draft, ?array $image)
+    {
+        $slug = $draft['slug'];
+        $existing = self::certain(function () use ($slug) { return $this->read($slug); });
+        if ($existing !== null) {
+            throw new ApiException('リポジトリに同じ slug の記事ファイル（' . self::path($slug) . '）が既にあります。slug を変えるか、Zenn で確認してください。');
+        }
+        $commit = $this->write($slug, $draft['body'], 'Add ' . self::path($slug) . ' (unpublished) from Happa Cross-Post', null);
+        return array('post_id' => $slug, 'url' => $this->articleUrl($slug), 'image_note' => '', 'private' => true, 'commit' => $commit);
+    }
+    /** Commits published: true. A file that is already published is only recorded. */
+    public function publish($slug)
+    {
+        if (!preg_match('/^[a-z0-9_-]{12,50}$/D', (string) $slug)) { throw new \RuntimeException('Zennの記事のslugを確認してください。'); }
+        $file = self::certain(function () use ($slug) { return $this->read($slug); });
+        if ($file === null) { throw new ApiException('リポジトリに記事ファイル（' . self::path($slug) . '）がありません。'); }
+        $state = self::published($file['text']);
+        if ($state === true) { return array('url' => $this->articleUrl($slug), 'already' => true); }
+        if ($state !== false) { throw new ApiException('記事ファイルの front matter に published: false が見つかりません。'); }
+        $commit = $this->write($slug, self::publishedText($file['text']), 'Publish ' . self::path($slug) . ' from Happa Cross-Post', $file['sha']);
+        return array('url' => $this->articleUrl($slug), 'already' => false, 'commit' => $commit);
+    }
+}
+
 class Sender
 {
     private $store;
@@ -354,7 +458,8 @@ class Sender
             $history[$key]['post_id'] = $result['post_id'];
             if (!empty($result['account'])) { $history[$key]['account'] = $result['account']; }
             if ($result['image_note'] !== '') { $history[$key]['image_note'] = $result['image_note']; }
-            if ($target === 'qiita') { $history[$key]['private'] = true; }
+            if (Targets::isTwoStep($target)) { $history[$key]['private'] = true; }
+            if (!empty($result['commit'])) { $history[$key]['commit'] = $result['commit']; }
             $this->store->write('history', $history);
             return $history[$key];
         }, 'sending');
@@ -363,15 +468,20 @@ class Sender
      * Makes a Qiita item created by send() public. The item is read first, so repeating this
      * after a failed or unknown attempt only records it when it is already public.
      */
-    public function publishQiita($key, Qiita $client)
+    public function publishQiita($key, Qiita $client) { return $this->publish($key, 'qiita', $client); }
+    public function publishZenn($key, Zenn $client) { return $this->publish($key, 'zenn', $client); }
+
+    /** Two-step targets (Qiita: 限定共有, Zenn: published: false) made public by the administrator. */
+    public function publish($key, $target, Service $client)
     {
-        return $this->store->locked(function () use ($key, $client) {
+        $label = $target === 'zenn' ? 'Zennに下書きで作成済みの記事' : '限定共有で作成済みのQiita記事';
+        return $this->store->locked(function () use ($key, $target, $client, $label) {
             $history = $this->store->read('history');
-            if (!isset($history[$key]['target'], $history[$key]['state']) || $history[$key]['target'] !== 'qiita'
+            if (!Targets::isTwoStep($target) || !isset($history[$key]['target'], $history[$key]['state']) || $history[$key]['target'] !== $target
                 || $history[$key]['state'] !== 'sent' || empty($history[$key]['post_id']) || !empty($history[$key]['manual'])) {
-                throw new \RuntimeException('限定共有で作成済みのQiita記事を選択してください。');
+                throw new \RuntimeException($label . 'を選択してください。');
             }
-            if (empty($history[$key]['private'])) { throw new \RuntimeException('このQiita記事は公開済みです。'); }
+            if (empty($history[$key]['private'])) { throw new \RuntimeException('この' . Targets::label($target) . '記事は公開済みです。'); }
             $history[$key]['publish_state'] = 'sending';
             $history[$key]['publish_at'] = gmdate('c');
             $this->store->write('history', $history);
@@ -381,11 +491,12 @@ class Sender
                 $history[$key]['publish_state'] = $error->uncertain ? 'unknown' : 'failed';
                 $this->store->write('history', $history);
                 throw new \RuntimeException($error->getMessage() . ($error->uncertain
-                    ? ' 公開された可能性があります。Qiitaで確認してください（もう一度「公開する」を押すと、公開済みなら記録だけを更新します）。' : ' 公開していません。'));
+                    ? ' 公開された可能性があります。' . Targets::label($target) . 'で確認してください（もう一度「公開する」を押すと、公開済みなら記録だけを更新します）。' : ' 公開していません。'));
             }
             $history[$key]['publish_state'] = 'sent';
             $history[$key]['private'] = false;
             $history[$key]['url'] = $result['url'];
+            if (!empty($result['commit'])) { $history[$key]['publish_commit'] = $result['commit']; }
             $this->store->write('history', $history);
             return $history[$key];
         }, 'sending');
