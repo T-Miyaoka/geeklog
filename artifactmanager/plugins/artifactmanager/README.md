@@ -8,6 +8,7 @@ Geeklog 2.2.2 の管理画面から、サーバー上に直接配置された As
 - `manifest.json` の安全なリネームによる自動更新サービスの停止・再開
 - 再開前にmanifestとZIPのSHA-256整合性を検証
 - 公開を終えた配信ファイルの削除（1件ずつ、または「公開を終えた n 件を削除」でまとめて）
+- ゲームのシステムメニューで選べる版の一覧 `versions.json` の作成（IDM-029）
 
 `manifest.json` は独立した配信物として登録解除しません。一覧では参照先ZIPの行を「公開中」として示します。
 
@@ -18,6 +19,18 @@ Geeklog 2.2.2 の管理画面から、サーバー上に直接配置された As
 ファイル名からバージョンを判定できないZIP、manifest がない時は削除できません（サーバー側でも再判定します）。
 削除時は、同じバージョンのオンラインインストーラー `installer\<version>\` と公開待ちmanifest `pending\<version>\` も削除します。
 manifest の控え `pending\history` は残します。削除したバージョンへは戻せなくなります。
+
+### 選べる版の一覧（versions.json）
+
+配置済みパッケージの「選べる版」に印を付けて「選べる版の一覧を保存」を押すと、`manifest.json` と同じフォルダに
+`versions.json` を書きます。ゲームはこの一覧からシステムメニューで本体の版を選び、入れ替えられます（IDM-029）。
+
+- 一覧の各項目は、その版のビルドが書いた署名済み manifest（`pending\<version>\manifest.json`、無ければ
+  `pending\history` の控え）をそのまま載せます。ゲームは項目ごとに manifest と同じ鍵で署名を確かめるので、
+  この画面は署名しません（鍵も読みません）。
+- 公開中の版は常に載ります。公開待ちの版（manifest より新しい版）、ZIP か署名済み manifest がない版は載せられません。
+- 「公開する」で新しい版を公開すると、それまでの一覧に新しい版を加えて書き直します。
+- 一覧に載っている版は「公開終了」として削除できません。削除するには先に印を外して保存します。
 
 ## 設定（コンフィギュレーション）
 
@@ -53,6 +66,6 @@ manifest の控え `pending\history` は残します。削除したバージョ�
   コンフィギュレーションで行います。画面は鍵を読まず、タスクのアカウントが読めるかどうかをワーカー状態欄に表示します。
 
 ファイル: `public_html/admin/plugins/artifactmanager/index.php`（画面）、`plugins/artifactmanager/build.php`（ビルドタブの処理）、
-`plugins/artifactmanager/packages.php`（manifest読取と削除）、`install_defaults.php` / `configuration_validation.php`（コンフィギュレーション）。
+`plugins/artifactmanager/packages.php`（manifest読取と削除、選べる版の一覧）、`install_defaults.php` / `configuration_validation.php`（コンフィギュレーション）。
 テスト: `php tests/upgrade.php`、`php tests/settings.php`、`php tests/packages.php`。
 

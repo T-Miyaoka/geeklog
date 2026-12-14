@@ -208,6 +208,13 @@ function amb_handle_post($action, $distributionDir)
             throw new RuntimeException('manifest.jsonを置き換えられませんでした。ファイル権限を確認してください。');
         }
         $message = $version . ' を公開しました。利用者の自動更新が始まります。';
+        // IDM-029: the new version joins the versions players may choose; the chosen ones stay.
+        try {
+            am_write_offered_versions($distributionDir, am_offered_versions($distributionDir));
+        } catch (Throwable $e) {
+            $message .= ' ただし、選べる版の一覧（versions.json）を更新できませんでした: ' . $e->getMessage();
+            COM_errorLog('Artifact Manager versions.json: ' . $e->getMessage());
+        }
         $published = amb_published();
         $record = array('publishedAt' => date('c'), 'publishedBy' => isset($_USER['username']) ? (string) $_USER['username'] : '', 'job' => $id);
         $settings = amb_settings();

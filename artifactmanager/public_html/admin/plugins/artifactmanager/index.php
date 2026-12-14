@@ -24,6 +24,13 @@ function am_file_info($path, array $cached = array()) {
     $same=isset($cached['size'],$cached['mtime'])&&(int)$cached['size']===$size&&(int)$cached['mtime']===$mtime;
     return array('filename'=>basename($path),'size'=>$size,'mtime'=>$mtime,'sha256'=>$same&&isset($cached['sha256'])?(string)$cached['sha256']:'','sha512'=>$same&&isset($cached['sha512'])?(string)$cached['sha512']:'');
 }
+/** The 選べる版 cell of a package row (IDM-029): a checkbox of the #am-offer form. */
+function am_offer_cell($dir, $version, $manifest, array $offered, $isRef) {
+    if (!is_array($manifest) || $version === '' || version_compare($version, $manifest['version'], '>')) return '<span class="am-muted">—</span>';
+    if ($isRef) return '<input type="checkbox" checked disabled title="公開中の版は常に載ります"> <span class="am-sub">常に</span>';
+    if (!am_can_offer($dir, $version)) return '<span class="am-muted" title="署名済みmanifestがありません">不可</span>';
+    return '<input type="checkbox" form="am-offer" name="versions[]" value="'.am_h($version).'"'.(in_array($version, $offered, true) ? ' checked' : '').'>';
+}
 function am_format_size($bytes) {
     $units=array('B','KB','MB','GB','TB'); $v=max(0,(float)$bytes); $i=0;
     while($v>=1024&&$i<count($units)-1){$v/=1024;$i++;}
@@ -56,13 +63,13 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $item=am_file_info($path); $item['sha256']=(string)hash_file('sha256',$path); $item['sha512']=(string)hash_file('sha512',$path);
             $registry[$distributionDir.'|'.$name]=$item; am_save_json($registryPath,$registry); $message='ハッシュを計算しました。';
         }elseif($action==='delete_package'||$action==='delete_finished'){
-            $manifest=am_current_manifest($distributionDir);
+            $manifest=am_current_manifest($distributionDir);$offered=am_offered_versions($distributionDir);
             if($action==='delete_package'){
                 $names=array(basename(str_replace('\\','/',isset($_POST['filename'])?(string)$_POST['filename']:'')));
             }else{
                 $names=array();
                 foreach((array)@scandir($distributionDir)as$name){
-                    if(strtolower(pathinfo($name,PATHINFO_EXTENSION))==='zip'&&is_file(am_target($distributionDir,$name))&&am_delete_blocker($name,$manifest)==='')$names[]=$name;
+                    if(strtolower(pathinfo($name,PATHINFO_EXTENSION))==='zip'&&is_file(am_target($distributionDir,$name))&&am_delete_blocker($name,$manifest,$offered)==='')$names[]=$name;
                 }
                 if(!$names)throw new RuntimeException('公開を終えた配信ファイルはありません。');
             }
@@ -74,6 +81,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             }
             $message=implode('、',$deleted).' を削除しました（インストーラーと公開待ちmanifestを含む）。';
             if($problems)$error=implode(' ',$problems);
+        }elseif($action==='offer_versions'){
+            // IDM-029: the versions players may choose in the game (the published one is always listed).
+            $chosen=isset($_POST['versions'])&&is_array($_POST['versions'])?array_map('strval',$_POST['versions']):array();
+            $listed=am_write_offered_versions($distributionDir,$chosen);
+            $message='選べる版の一覧を保存しました（'.implode('、',$listed).'）。';
         }elseif($action==='stop_update'){
             $from=am_target($distributionDir,'manifest.json'); $to=am_target($distributionDir,'manifest.json.disabled');
             if(!is_file($from)||file_exists($to)||!@rename($from,$to))throw new RuntimeException('自動更新を停止できませんでした。ファイル権限を確認してください。');
@@ -150,20 +162,21 @@ if($distributionDir!==''&&$workerDeployDir!==''&&am_path_key($workerDeployDir)!=
         $content.='</div></section>';
 
         // Package list
-        $finished=array();$finishedSize=0;
-        foreach($files as$name=>$item)if(am_delete_blocker($name,$manifest)===''){$finished[]=$name;$finishedSize+=$item['size'];}
+        $finished=array();$finishedSize=0;$offered=am_offered_versions($distributionDir);
+        foreach($files as$name=>$item)if(am_delete_blocker($name,$manifest,$offered)===''){$finished[]=$name;$finishedSize+=$item['size'];}
         // Show the newest packages up to the configured limit; the manifest's target is always listed.
         $limit=$settings['list_limit'];$shown=array_slice($files,0,$limit,true);
         if($active!==''&&isset($files[$active])&&!isset($shown[$active]))$shown[$active]=$files[$active];
         $content.='<section class="am-packages"><div class="am-section-head"><h2>配置済みパッケージ <span class="am-count">'.(count($shown)<count($files)?count($shown).' / '.count($files).'件':count($files).'件').'</span></h2>';
         if($finished)$content.='<form method="post" class="am-inline-form" onsubmit="return confirm(\'公開を終えた '.count($finished).' 件（'.am_h(am_format_size($finishedSize)).'）を削除しますか？インストーラーと公開待ちmanifestも削除され、これらのバージョンへは戻せなくなります。\')"><input type="hidden" name="action" value="delete_finished">'.$hidden.'<button class="am-button danger is-small" type="submit">公開を終えた '.count($finished).' 件を削除（'.am_h(am_format_size($finishedSize)).'）</button></form>';
+        if(is_array($manifest))$content.='<form method="post" id="am-offer" class="am-inline-form"><input type="hidden" name="action" value="offer_versions">'.$hidden.'<button class="am-button secondary is-small" type="submit">選べる版の一覧を保存</button></form>';
         $content.='</div>';
         if(!$files)$content.='<div class="am-empty">ZIPファイルは配置されていません。</div>';
         else{
-            $content.='<div class="am-table-wrap"><table class="am-table"><thead><tr><th>パッケージ</th><th>状態</th><th class="is-num">サイズ</th><th>更新日時</th><th>SHA-256</th><th class="is-ops">操作</th></tr></thead><tbody>';
+            $content.='<div class="am-table-wrap"><table class="am-table"><thead><tr><th>パッケージ</th><th>状態</th><th class="is-num">サイズ</th><th>更新日時</th><th>SHA-256</th><th title="ゲームのシステムメニューで選べる版（versions.json）">選べる版</th><th class="is-ops">操作</th></tr></thead><tbody>';
             foreach($shown as$name=>$item){
                 $isRef=is_array($manifest)&&$name===$active;$isActive=$isRef&&$manifestName==='manifest.json';
-                $blocker=am_delete_blocker($name,$manifest);$isFinished=$blocker==='';
+                $blocker=am_delete_blocker($name,$manifest,$offered);$isFinished=$blocker==='';
                 $packageVersion=am_package_version($name);
                 $isPending=!$isRef&&is_array($manifest)&&$packageVersion!==''&&version_compare($packageVersion,$manifest['version'],'>');
                 if($isActive){$state='公開中';$badge='published';$note='manifest.json が参照している公開パッケージ';}
@@ -181,6 +194,7 @@ if($distributionDir!==''&&$workerDeployDir!==''&&am_path_key($workerDeployDir)!=
                     .'<td data-label="サイズ" class="is-num">'.am_h(am_format_size($item['size'])).'</td>'
                     .'<td data-label="更新日時" class="is-date">'.am_h(date('Y-m-d H:i',$item['mtime'])).'</td>'
                     .'<td data-label="SHA-256">'.$hashCell.'</td>'
+                    .'<td data-label="選べる版">'.am_offer_cell($distributionDir,$packageVersion,$manifest,$offered,$isRef).'</td>'
                     .'<td data-label="操作" class="is-ops"><div class="am-row-actions">'
                     .'<form method="post" class="am-inline-form"><input type="hidden" name="action" value="calculate_hash"><input type="hidden" name="filename" value="'.am_h($name).'">'.$hidden.'<button class="am-button secondary is-small" type="submit">'.($item['sha256']!==''?'再計算':'ハッシュ計算').'</button></form>';
                 if($isFinished)$content.='<form method="post" class="am-inline-form" onsubmit="return confirm(\''.am_h($name).' を削除しますか？インストーラーと公開待ちmanifestも削除され、このバージョンへは戻せなくなります。\')"><input type="hidden" name="action" value="delete_package"><input type="hidden" name="filename" value="'.am_h($name).'">'.$hidden.'<button class="am-button danger is-small" type="submit">削除</button></form>';
@@ -189,6 +203,7 @@ if($distributionDir!==''&&$workerDeployDir!==''&&am_path_key($workerDeployDir)!=
             $content.='</tbody></table></div>';
             if(count($shown)<count($files))$content.='<p class="am-footnote">新しい順に '.count($shown).' 件を表示しています（全 '.count($files).' 件）。表示件数はコンフィギュレーションの「一覧の最大表示件数」で変更できます。</p>';
         }
+        $content.='<p class="am-footnote">「選べる版」に印を付けて「選べる版の一覧を保存」を押すと、その版をゲームのシステムメニューで選んで入れ替えられるようになります（versions.json。公開中の版は常に載ります）。一覧に載っている版は削除できません。</p>';
         $content.='<p class="am-footnote">削除できるのは、manifest のバージョンより古く配信対象でない「公開終了」のパッケージだけです。削除するとそのバージョンのインストーラーと公開待ちmanifestも消えます（manifestの控え pending\\history は残ります）。</p></section>';
     }
 $content.='</div>';echo COM_createHTMLDocument($content,array('pagetitle'=>'Ashwind配信管理'));
