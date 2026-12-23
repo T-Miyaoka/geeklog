@@ -411,6 +411,21 @@ class Client
         }
         return array('id' => $id, 'text' => $post['text'], 'parent' => $parent);
     }
+    /**
+     * Like one post as the authenticated account. Called only from the admin inbox after an explicit button press.
+     * A response without data.liked === true is treated as an unknown outcome; it is never retried automatically.
+     */
+    public function like($userId, $postId)
+    {
+        if (!preg_match('/^[0-9]{1,25}$/D', (string) $userId) || !preg_match('/^[0-9]{1,25}$/D', (string) $postId)) {
+            throw new \RuntimeException('いいねの対象を確認してください。');
+        }
+        $result = $this->request('POST', '/2/users/' . $userId . '/likes', array('tweet_id' => (string) $postId));
+        if (!isset($result['liked']) || $result['liked'] !== true) {
+            throw new ApiException('いいねの結果を確認できませんでした。Xで確認し、自動で再試行しないでください。', true);
+        }
+        return $result;
+    }
     public function publishReply($target, $text)
     {
         if (!preg_match('/^[0-9]{1,25}$/D', $target)) { throw new \RuntimeException('返信先を確認してください。'); }

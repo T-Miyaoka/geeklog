@@ -71,6 +71,9 @@ try {
         } elseif ($action === 'resolve_reply') {
             (new Feedback($store))->resolve(xp_input($_POST, 'target', 25), xp_input($_POST, 'draft_version', 64), $_USER['uid'], $xpConfig);
             $message = '返信しないものとして一覧から外しました（Xへの送信は行っていません）。';
+        } elseif ($action === 'like_reply') {
+            (new Feedback($store))->like(xp_input($_POST, 'target', 25), xp_input($_POST, 'draft_version', 64), $_USER['uid'], $xpConfig, new Client($xpConfig, null, $store));
+            $message = 'いいねを付けて一覧から外しました（返信は送っていません）。';
         } elseif ($action === 'decline_draft') {
             (new Feedback($store))->resolve(xp_input($_POST, 'target', 25), xp_input($_POST, 'draft_version', 64), $_USER['uid'], $xpConfig, true);
             $message = '返信を見送りました。「下書きに戻す」で元に戻せます。';

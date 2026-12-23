@@ -91,6 +91,8 @@ class Budget
         }
         // Media upload has no line on X's rate card (2026-11); reserve as much as a plain post.
         if ($method === 'POST' && $path === '/2/media/upload') { return 15; }
+        // A like is a user interaction write (X rate card 2026-12: User Interaction: Create $0.015).
+        if ($method === 'POST' && preg_match('~^/2/users/[0-9]{1,25}/likes$~D', $path)) { return 15; }
         if ($method === 'GET' && $path === '/2/users/me') { return 10; }
         if ($method === 'GET' && preg_match('~^/2/tweets/[0-9]+\?~', $path)) { return 5; }
         if ($method === 'GET' && strpos($path, '/2/tweets/search/recent?') === 0) {
@@ -128,6 +130,8 @@ class Budget
                     || $result['meta']['result_count'] !== count(isset($result['data']) ? $result['data'] : array())) { return; }
                 $cost = $result['meta']['result_count'] * 5 + count(isset($result['includes']['users']) ? $result['includes']['users'] : array()) * 10;
             } elseif (empty($result['data'])) { return; }
+        } elseif (preg_match('~^/2/users/[0-9]{1,25}/likes$~D', $path)) {
+            if (!isset($result['data']['liked']) || $result['data']['liked'] !== true) { return; }
         } elseif (empty($result['data']['id'])) { return; }
         if ($cost > $reservation['amount']) { throw new \RuntimeException('API料金見積りを超える応答のため停止しました。'); }
         $store->locked(function () use ($store, $reservation, $cost) {
@@ -370,6 +374,49 @@ class Feedback
             $state['items'][$id] = $item;
             $this->store->write('feedback', $state);
             return $item;
+        }, 'feedback');
+    }
+    /** Like states that block another like of the same reply (an unknown outcome is checked on X, never retried). */
+    const LIKE_BLOCKING_STATES = array('liking', 'liked', 'uncertain');
+    /**
+     * "いいねして閉じる": like the reply once as the configured account, then close it like 「返信しない」.
+     * Only for an unsent reply without a reply draft, only after the operator presses the button, and only while
+     * the reply policy allows explicit sends. The like state is saved before the API call so a crash or timeout
+     * is never retried automatically.
+     */
+    public function like($id, $version, $uid, array $config, Client $client)
+    {
+        if (!Policy::replyPublishingAllowed($this->store)) { throw new \RuntimeException('Xへの送信は無効です。いいねは付けていません。'); }
+        if (!preg_match('/^[0-9]{1,25}$/D', $id) || !preg_match('/^[a-f0-9]{64}$/D', $version) || (int) $uid < 2) {
+            throw new \RuntimeException('いいねする返信を選択してください。');
+        }
+        return $this->store->locked(function () use ($id, $version, $uid, $config, $client) {
+            $state = $this->store->read('feedback');
+            $inbox = self::inbox($state, $this->store->read('reply-history'));
+            $item = isset($inbox[$id], $state['items'][$id]) ? $inbox[$id] : null;
+            if ($item === null || !empty($item['approval']) || !empty($item['delivery']) || !empty($item['review'])
+                || !in_array($item['status'], self::EDITABLE_STATUSES, true) || !empty($item['analysis']['draft'])
+                || (isset($item['like']['state']) && in_array($item['like']['state'], self::LIKE_BLOCKING_STATES, true))) {
+                throw new \RuntimeException('この返信は、いいねして閉じられる状態ではありません（下書きのある返信・処理済み・いいね済み又は結果不明）。');
+            }
+            if (!hash_equals(self::draftVersion($item, $config), $version)) { throw new \RuntimeException('返信内容が変更されました。再読み込みしてください。'); }
+            if (empty($item['root_key']) || Replies::target($this->store, $item['root_key'], $config) !== (string) $item['root']) {
+                throw new \RuntimeException('返信先の告知を確認できません。');
+            }
+            $user = $client->identity();
+            $state['items'][$id]['like'] = array('state' => 'liking', 'at' => gmdate('c'), 'uid' => (int) $uid, 'username' => $user['username']);
+            $this->store->write('feedback', $state);
+            try {
+                $client->like($user['id'], $id);
+            } catch (ApiException $error) {
+                $state['items'][$id]['like']['state'] = $error->uncertain ? 'uncertain' : 'failed';
+                $this->store->write('feedback', $state);
+                throw new \RuntimeException($error->getMessage() . ($error->uncertain ? ' Xでいいねの有無を確認し、自動で再試行しないでください。' : ' いいねは付いていません。'));
+            }
+            $state['items'][$id]['like']['state'] = 'liked';
+            $state['items'][$id]['review'] = array('at' => gmdate('c'), 'uid' => (int) $uid, 'state' => 'handled', 'liked' => true);
+            $this->store->write('feedback', $state);
+            return $state['items'][$id];
         }, 'feedback');
     }
     public function resolve($id, $version, $uid, array $config, $decline = false)
