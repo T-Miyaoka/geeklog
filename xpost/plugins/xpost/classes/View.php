@@ -44,6 +44,14 @@ class View
             $editable = $delivery === '' && !$approved && empty($item['review']) && in_array($item['status'], Feedback::EDITABLE_STATUSES, true)
                 && !empty($item['root_key']) && empty($item['delivery_orphan']);
             if ($editable) {
+                // "いいねして閉じる" is offered only for replies without a reply draft, while explicit sends are enabled,
+                // and never again after a like was sent or its outcome is unknown.
+                $likeState = isset($item['like']['state']) ? $item['like']['state'] : '';
+                $likeButton = empty($a['draft']) && !empty($model['reply_enabled'])
+                    && !in_array($likeState, Feedback::LIKE_BLOCKING_STATES, true);
+                $likeHint = $likeState === 'uncertain' || $likeState === 'liking'
+                    ? '<p class="xp-hint">いいねの結果を確認できませんでした。Xで確認してから「返信しない」を押してください（自動で再試行しません）。</p>'
+                    : ($likeState === 'failed' ? '<p class="xp-hint">前回のいいねは失敗しました（いいねは付いていません）。</p>' : '');
                 // Draft screen: the operator edits the text and confirms it in one step; nothing is sent here.
                 $version = $h(Feedback::draftVersion($item, $model['config']));
                 // One form: "確認済み" saves and confirms; the secondary button only declines (the text is ignored).
@@ -58,7 +66,8 @@ class View
                     . (!empty($a['draft']) && in_array($item['status'], Feedback::DRAFT_STATUSES, true)
                         ? '<button type="submit" name="action" value="decline_draft" formnovalidate formaction="' . $base . '#feedback-drafts" class="xp-secondary">返信を見送る</button>'
                         : '<button type="submit" name="action" value="resolve_reply" formnovalidate formaction="' . $base . '#feedback-drafts" class="xp-secondary">返信しない</button>')
-                    . '</div></form></article>';
+                    . ($likeButton ? '<button type="submit" name="action" value="like_reply" formnovalidate formaction="' . $base . '#feedback-drafts" class="xp-secondary">いいねして閉じる</button>' : '')
+                    . '</div>' . $likeHint . '</form></article>';
                 continue;
             }
             if ($displayDraft !== '') { $out .= '<p class="xp-hint">' . $draftLabel . '</p><pre class="xp-saved-text">' . $h($displayDraft) . '</pre>'; }
