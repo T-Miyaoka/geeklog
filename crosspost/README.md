@@ -174,7 +174,7 @@ CA証明書」と同じです。PHP の cURL・json 拡張が必要です（mbst
 `functions.inc` の `crosspost_create_drafts_for_articles(array $sids)` は、公開中のブログ記事の下書きを作る関数です
 （`…_ja` / `…_en` は1組にまとめ、既に下書きがある記事は飛ばし、送信はしません）。戻り値は
 `array('created' => [...], 'skipped' => [...], 'errors' => [sid => 理由])`。記事取り込み（`happa-article-inbox`）からは
-まだ呼んでいません。呼ぶ場合は、取り込みタスクの実行アカウントに `data\crosspost` の読み書き権限が必要です。
+全記事の保存確認後、公開した記事をまとめて渡します。取り込みタスクの実行アカウントに `data\crosspost` の読み書き権限が必要です。
 
 ## テスト
 

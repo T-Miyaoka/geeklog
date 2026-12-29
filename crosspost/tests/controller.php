@@ -107,15 +107,22 @@ expect(strpos($html, '対象外</span>') === false && strpos($html, 'value="mark
 mkdir($fixture . '/plugins/crosspost/language', 0750, true);
 foreach (array('functions.inc', 'config.php', 'install_defaults.php', 'configuration-panel.php', 'language/japanese_utf-8.php', 'language/english.php') as $file) { copy($base . '/plugins/crosspost/' . $file, $fixture . '/plugins/crosspost/' . $file); }
 file_put_contents($fixture . '/public_html/hook.php', '<?php require __DIR__ . "/lib-common.php"; $_CONF["language"] = "japanese_utf-8";'
+    . ' define("HAPPA_ARTICLE_LIBRARY_ONLY", true); require ' . var_export($base . '/../happa-article-inbox/run-import.php', true) . ';'
+    . ' $items = array(array("sid"=>"devblog-1-test_ja","publish"=>true),array("sid"=>"devblog-1-test_en","publish"=>true),array("sid"=>"hidden","publish"=>false));'
+    . ' $disabled = importerCreateCrosspostDrafts($items);'
     . ' require $_CONF["path"] . "plugins/crosspost/functions.inc";'
+    . ' $imported = importerCreateCrosspostDrafts($items);'
     . ' echo json_encode(array(crosspost_create_drafts_for_articles(array("devblog-1-test_ja", "devblog-1-test_en", "bad sid", "devblog-9-missing_ja")),'
     . ' crosspost_create_drafts_for_articles(array("devblog-1-test_en")), plugin_getadminoption_crosspost(), plugin_chkVersion_crosspost(),'
-    . ' $LANG_confignames["crosspost"]["settings_zenn"], $LANG_tab["crosspost"], plugin_getheadercode_crosspost()));');
+    . ' $LANG_confignames["crosspost"]["settings_zenn"], $LANG_tab["crosspost"], plugin_getheadercode_crosspost(),'
+    . ' $disabled, $imported, importerCreateCrosspostDrafts(array($items[2]))));');
 putenv('CROSSPOST_CASE=hook'); putenv('CROSSPOST_POST=');
 $process = proc_open(array(PHP_BINARY, '-n', $fixture . '/public_html/hook.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
 $out = stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); proc_close($process);
 $hook = json_decode($out, true);
-expect($err === '' && $hook[0]['created'] === array($key) && isset($hook[0]['errors']['bad sid'], $hook[0]['errors']['devblog-9-missing_ja']), 'Importer hook creates the pair drafts and reports bad SIDs');
+expect($hook[7]['state'] === 'unavailable' && $hook[9]['state'] === 'no_published_articles', 'Missing plugin and unpublished packages are skipped');
+expect($hook[8]['state'] === 'completed' && $hook[8]['created'] === array($key) && !$hook[8]['failed_sids'], 'Importer creates the published pair only');
+expect($err === '' && $hook[0]['skipped'] === array($key) && isset($hook[0]['errors']['bad sid'], $hook[0]['errors']['devblog-9-missing_ja']), 'Importer hook preserves the pair drafts and reports bad SIDs');
 expect($hook[1]['created'] === array() && $hook[1]['skipped'] === array('devblog-1-test_en'), 'Importer hook never overwrites drafts');
 expect($hook[2] === array('外部連携', 'https://www.happa.bz/admin/plugins/crosspost/index.php', '') && $hook[3] === '1.0.0' && count(history()) === 2, 'Admin menu entry; the hook sends nothing');
 expect(strpos($hook[4], 'class="cp-settings-panel"') !== false && strpos($hook[4], 'settings.php?embedded=1&amp;target=zenn') !== false && strpos($hook[4], '<iframe') === false

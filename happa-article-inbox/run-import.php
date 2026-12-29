@@ -986,6 +986,27 @@ function importerValidateImagePost($packagePath, $value)
     return $paths;
 }
 
+// Only the parent runs this after every save has been verified. Never send posts here.
+function importerCreateCrosspostDrafts(array $successes)
+{
+    $sids = array_column(array_filter($successes, function ($item) {
+        return $item['publish'];
+    }), 'sid');
+    if (!$sids) { return array('state' => 'no_published_articles'); }
+    if (!function_exists('crosspost_create_drafts_for_articles')) {
+        return array('state' => 'unavailable');
+    }
+    try {
+        $result = crosspost_create_drafts_for_articles($sids);
+        // Keep plugin diagnostics and private paths out of the import log and result.
+        return array('state' => empty($result['errors']) ? 'completed' : 'partial',
+            'created' => $result['created'], 'skipped' => $result['skipped'],
+            'failed_sids' => array_keys($result['errors']));
+    } catch (Throwable $error) {
+        return array('state' => 'failed', 'failed_sids' => $sids);
+    }
+}
+
 /** Top-level package flag: announce the published articles on X after the import. */
 function importerAnnouncementRequested(array $manifest)
 {
@@ -1451,6 +1472,10 @@ function main()
             $successes[] = importerPublishArticleInChild($article, $index, $packageName);
         }
         $importResult = array('status' => 'completed', 'articles' => $successes);
+        $drafts = importerCreateCrosspostDrafts($successes);
+        $importResult['crosspost_drafts'] = $drafts;
+        importerLog('CROSSPOST_DRAFTS: package=' . $packageName . '; state=' . $drafts['state']
+            . '; failed=' . count($drafts['failed_sids'] ?? array()));
         if (importerAnnouncementRequested($manifest)) {
             // Every article is saved and verified (including draft=0 for publish=true) at this
             // point. The announcement's outcome never fails the import.

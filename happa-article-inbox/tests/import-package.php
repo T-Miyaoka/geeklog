@@ -64,6 +64,15 @@ function service_submit_story($args, &$output, &$svc_msg) {
     die(1);
 }
 PHP;
+$fake .= <<<'PHP'
+
+function crosspost_create_drafts_for_articles(array $sids)
+{
+    file_put_contents(__DIR__ . '/draft-calls', json_encode($sids) . PHP_EOL, FILE_APPEND);
+    if (in_array('devblog-x_ja', $sids, true)) { throw new RuntimeException('private-test-message'); }
+    return array('created' => array('pair'), 'skipped' => array(), 'errors' => array());
+}
+PHP;
 file_put_contents($site . '/lib-common.php', $fake);
 file_put_contents($site . '/lib-article.php', '<?php');
 putenv('HAPPA_IMPORT_SITE_ROOT=' . $site);
@@ -109,6 +118,8 @@ expect(strpos($log, 'Imported package pair-package; articles=2; published=2.') !
 expect(substr_count($log, 'ARTICLE_SAVED:') === 2, 'Each article must be verified.');
 expect(count(glob($site . '/data/happa-import-work-*')) === 0, 'Staged image copies must be removed.');
 $result = json_decode(file_get_contents($import . '/inbox/done/pair-package/import-result.json'), true);
+expect($result['crosspost_drafts']['created'] === array('pair'), 'Draft result recorded.');
+expect(trim(file_get_contents($site . '/draft-calls')) === json_encode(array('devblog-t_ja', 'devblog-t_en')), 'One draft call for both articles.');
 expect($result['status'] === 'completed' && !array_key_exists('x_announcement', $result) && strpos($log, 'X_ANNOUNCEMENT') === false, 'Without announce_on_x the result and log are unchanged: ' . json_encode($result));
 echo "PASS a Japanese/English pair is fully imported although each save ends its process with die(1).\n";
 
@@ -126,6 +137,7 @@ expect(strpos($errorText, 'stand-in save refused') !== false && strpos($errorTex
 expect(count(glob($site . '/data/happa-import-work-*')) === 0, 'Staged image copies must be removed after a failure.');
 echo "PASS a refused save fails the package with the reason and the completed articles.\n";
 
+expect(count(file($site . '/draft-calls')) === 1, 'No drafts for a partially failed import.');
 // announce_on_x with the X-Post setting off: the import completes and the result says skipped.
 $announced = array(
     array('sid' => 'devblog-x_ja', 'topic' => 'Blog_ja', 'language' => 'ja', 'title' => 'X', 'publish' => true, 'introtext' => '<p>j</p>', 'bodytext' => '', 'images' => array()),
@@ -136,6 +148,7 @@ list($code, $out, $err) = runImporter($import);
 $log = implode('', array_map('file_get_contents', glob($import . '/logs/*.log')));
 $result = json_decode((string) @file_get_contents($import . '/inbox/done/announce-off/import-result.json'), true);
 expect($code === 0 && $result['status'] === 'completed' && count($result['articles']) === 2, 'An announcing package imports normally: exit ' . $code . ' ' . $out . $err);
+expect($result['crosspost_drafts']['state'] === 'failed' && strpos($log . json_encode($result), 'private-test-message') === false, 'Draft failure is isolated and sanitized.');
 expect($result['x_announcement']['state'] === 'skipped' && strpos($result['x_announcement']['reason'], '記事取り込みからの告知を許可する') !== false && $result['x_announcement']['url'] === '', 'With the setting off x_announcement is skipped: ' . json_encode($result['x_announcement'], JSON_UNESCAPED_UNICODE));
 expect(strpos($log, 'X_ANNOUNCEMENT_SKIPPED:') !== false && !is_file($site . '/data/xpost/history.json'), 'The skip is logged and nothing is recorded in X-Post.');
 echo "PASS announce_on_x with the X-Post setting off imports and records skipped.\n";
