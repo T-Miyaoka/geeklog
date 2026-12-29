@@ -4,6 +4,21 @@ namespace Happa\XPost;
 class View
 {
     public static function h($value) { return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+    /**
+     * 日時を Geeklog のロケールで書く。「日時の短縮フォーマット」（$_CONF['daytime']）とサイトの時刻帯を使う
+     * COM_getUserDateTimeFormat に任せ、Geeklog の外（テスト・CLI）では PHP の既定の時刻帯で Y-m-d H:i にする。
+     * 保存する値（last_sync の UNIX 時刻、X の ISO 8601 の時刻）は UTC のまま変えない。
+     */
+    public static function time($value)
+    {
+        $stamp = is_int($value) || ctype_digit((string) $value) ? (int) $value : strtotime((string) $value);
+        if ($stamp === false || $stamp <= 0) { return (string) $value; }
+        if (function_exists('COM_getUserDateTimeFormat')) {
+            $formatted = COM_getUserDateTimeFormat($stamp, 'daytime');
+            if (is_array($formatted) && isset($formatted[0]) && trim((string) $formatted[0]) !== '') { return (string) $formatted[0]; }
+        }
+        return date('Y-m-d H:i', $stamp);
+    }
     private static function token($token)
     {
         return '<input type="hidden" name="' . self::h(CSRF_TOKEN) . '" value="' . self::h($token) . '">';
@@ -16,7 +31,7 @@ class View
         $total = count($items); $pages = max(1, (int) ceil($total / 20));
         $page = min($pages, max(1, isset($model['inbox_page']) ? (int) $model['inbox_page'] : 1));
         $out = '<section class="xp-panel" id="feedback-drafts"><h2>返信の下書き</h2>';
-        $out .= '<p class="xp-inbox-status">' . (!empty($state['last_sync']) ? '最終巡回: ' . $h(gmdate('Y-m-d H:i', $state['last_sync'])) . ' UTC' : '返信はまだ巡回確認されていません。')
+        $out .= '<p class="xp-inbox-status">' . (!empty($state['last_sync']) ? '最終巡回: ' . $h(self::time($state['last_sync'])) : '返信はまだ巡回確認されていません。')
             . ' / 取得済み返信 ' . count(isset($state['items']) ? $state['items'] : array()) . '件 / 要対応 ' . $total . '件</p>';
         if (!$items) { $out .= '<p>取得済みの範囲では、未対応の返信・承認待ちの下書きはありません。</p>'; }
         foreach (isset($state['roots']) ? $state['roots'] : array() as $root) {
@@ -164,12 +179,12 @@ class View
             $replies = $model['replies'];
             $out .= '<section class="xp-panel" id="replies"><h2>返信コメント</h2><p>対象: <a href="https://x.com/i/web/status/'
                 . $h($replies['post_id']) . '" target="_blank" rel="noopener noreferrer">元の告知を開く</a></p>'
-                . '<p class="xp-hint">取得時刻（UTC）: ' . $h($replies['checked_at']) . ' / このページ ' . count($replies['items']) . '件</p>'
+                . '<p class="xp-hint">取得時刻: ' . $h(self::time($replies['checked_at'])) . ' / このページ ' . count($replies['items']) . '件</p>'
                 . '<p>直近7日に作成された会話内の返信を新しい順に表示します。非公開・削除済み・検索対象外の返信や7日より前の返信は確認できません。全期間の総数ではありません。</p>';
             if (!$replies['items']) { $out .= '<p class="xp-empty">この取得範囲・ページでは返信が見つかりませんでした。全期間で返信なしという意味ではありません。</p>'; }
             foreach ($replies['items'] as $reply) {
                 $out .= '<article class="xp-reply"><p>' . $h($reply['author']) . ($reply['username'] !== '' ? ' (@' . $h($reply['username']) . ')' : '')
-                    . '</p><p class="xp-hint">' . $h($reply['created_at']) . ' / ' . ($reply['direct'] ? '告知への直接返信' : '会話内の返信') . '</p>'
+                    . '</p><p class="xp-hint">' . $h(self::time($reply['created_at'])) . ' / ' . ($reply['direct'] ? '告知への直接返信' : '会話内の返信') . '</p>'
                     . '<pre class="xp-saved-text">' . $h($reply['text']) . '</pre><a href="' . $h($reply['url'])
                     . '" target="_blank" rel="noopener noreferrer">Xで返信を開く</a>'
                     . '<form method="post" action="' . $base . '#reply-confirmation">' . $token
