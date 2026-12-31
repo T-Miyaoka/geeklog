@@ -517,6 +517,10 @@ if (!empty($current_topic)) {
     // Add hreflang link element if Multi Language Content is setup
     // Only allow hreflang link element to be visible when on canonical url.
     // NOTE: Since Topic does not have canonical do it just for first page (as other languages for same topic may not have the same number of articles in each)
+    // Happa (2026-12-31): a topic list had no canonical, so Google picked one of the duplicate lists itself.
+    if (empty($happaEmptyTopicListing)) {
+        $header .= LB . happa_listCanonical(TOPIC_getUrl($current_topic), $page);
+    }
     if ($page == 1) {
         $header .= COM_createHREFLang('topic', $current_topic);
     }
@@ -551,6 +555,10 @@ if (!empty($current_topic)) {
         $_CONF['site_url'] . '/images/articles/ashwind-developer-blog-og.jpg',
         $isJapanese ? 'ja' : 'en'
     );
+} else {
+    // Happa (2026-12-31): page 2 and later of the front page repeat the topic lists in the visitor's
+    // language. Only the topic lists are meant for search results.
+    $header .= LB . '<meta name="robots" content="noindex,follow"' . XHTML . '>';
 }
 
 $documentOptions = array(
@@ -562,6 +570,10 @@ if (isset($homePageTitle)) {
     $documentOptions['pagetitle'] = $homePageTitle;
 }
 $display = COM_createHTMLDocument($display, $documentOptions);
+if (isset($homeCanonical)) {
+    // Happa (2026-12-31): keep only the canonical set above (see functions.php).
+    $display = happa_removeCoreHomeCanonical($display, $_CONF['site_url']);
+}
 
 // Output page
 COM_output($display);

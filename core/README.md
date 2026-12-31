@@ -63,3 +63,11 @@ X などで記事の URL を共有した時のカード画像（`og:image`・`tw
 Geeklog で題名と別のページタイトルを付けた記事はそのまま。ページ上の見出しは変えない。説明文（`description`・`og:description`）は、Geeklog の説明文が空の時、
 導入文から構想記事の断り書き・画像の説明文（`<em>` だけの段落）・画像タグを除いた冒頭（日本語 110 字、英語 155 字）にする（`happa_articleSearchDescription`）。
 記事に `BlogPosting`、トップに `VideoGame`（無料配布）の JSON-LD を出す。
+
+## トップと記事一覧の canonical（2026-12-31）
+
+Search Console の「重複しています。ユーザーにより、正規ページとして選択されていません」への対策。テストは `php -n core/tests/canonical.php`。
+
+- トップ（`/`、`/index.php`）に canonical が 2 つ（Geeklog 本体の `/` と、`happa_buildSeoHeader` の `/?lang=ja`）出ていて、食い違うため指定なしと同じ扱いになり得た。本体の分を取り除く（`happa_removeCoreHomeCanonical`）。
+- トピックの一覧（`index.php?topic=Blog_ja&page=N` など）に canonical が無かった。各ページが自分自身を指す canonical を出す（`happa_listCanonical`。1 ページ目は `page` なし）。空のトピックは従来どおり `noindex` だけ。
+- トップの 2 ページ目以降（`index.php?page=N`）は `Blog_ja` の一覧とほぼ同じ記事が並び、閲覧者の言語で中身も変わるため `noindex,follow` にする。記事は `Blog_ja`／`Blog_en` の一覧とサイトマップからたどれる。

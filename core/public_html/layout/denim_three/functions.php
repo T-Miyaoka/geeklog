@@ -104,6 +104,35 @@ function happa_buildSeoHeader($title, $description, $canonical, $image, $type, $
 }
 
 /**
+ * Canonical link of an article list (2026-12-31). Each page of a topic list is its own canonical;
+ * page 1 is the address without "page". $topicUrl is the address of the topic (TOPIC_getUrl).
+ */
+function happa_listCanonical($topicUrl, $page)
+{
+    $url = (string) $topicUrl;
+    if ((int) $page > 1) {
+        $url .= (strpos($url, '?') === false ? '?' : '&') . 'page=' . (int) $page;
+    }
+    return '<link rel="canonical" href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8', false) . '">' . LB;
+}
+
+/**
+ * Geeklog puts <link rel="canonical" href="(site)/"> on the front page itself, and the top page adds
+ * the one of its language (/?lang=ja). Google ignores the canonical of a page that has two different
+ * ones, so Geeklog's is taken out (2026-12-31). A page with only Geeklog's canonical is not changed.
+ */
+function happa_removeCoreHomeCanonical($html, $siteUrl)
+{
+    $any = '#<link\s+rel="canonical"\s+href="[^"]*"\s*/?>#i';
+    if (preg_match_all($any, $html) < 2) {
+        return $html;
+    }
+    $core = '#<link\s+rel="canonical"\s+href="' . preg_quote(rtrim($siteUrl, '/') . '/', '#') . '"\s*/?>\R?#i';
+    $result = preg_replace($core, '', $html, 1);
+    return $result === null ? $html : $result;
+}
+
+/**
  * Share-card image of an article (2026-11-22): the article's first image
  * (images/articles/<sid>_1.<ext>, written by the article inbox) so that X and
  * link previews show the article's own screenshot. Falls back to $fallback when
